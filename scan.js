@@ -179,7 +179,7 @@ const Scanner = (() => {
   /* ---------- UI ---------- */
   const cv = () => $('sc-canvas');
   function fit(w, h) {
-    const st = $('sc-stage'); const W = st.clientWidth - 16, H = st.clientHeight - 16;
+    const st = $('sc-stage'); const W = Math.max(100, Math.min(st.clientWidth, window.innerWidth) - 16), H = Math.max(100, st.clientHeight - 16);
     const s = Math.min(W / w, H / h, 1.5);
     const c = cv(); const dpr = window.devicePixelRatio || 1;
     c.width = Math.round(w * s * dpr); c.height = Math.round(h * s * dpr);
@@ -246,8 +246,13 @@ const Scanner = (() => {
   }
 
   let wired = false;
+  const noZoom = e => { if (!$('scanner').hidden) e.preventDefault(); };
   function wire() {
     if (wired) return; wired = true;
+    ['gesturestart', 'gesturechange'].forEach(t => document.addEventListener(t, noZoom, {passive: false}));
+    $('scanner').addEventListener('touchmove', e => { if (e.touches.length > 1) e.preventDefault(); }, {passive: false});
+    let lastTap = 0;
+    $('scanner').addEventListener('touchend', e => { const n = Date.now(); if (n - lastTap < 350 && e.target.closest('button')) { e.preventDefault(); e.target.closest('button').click(); } lastTap = n; }, {passive: false});
     const c = cv();
     c.addEventListener('pointerdown', onDown); c.addEventListener('pointermove', onMove);
     c.addEventListener('pointerup', onUp); c.addEventListener('pointercancel', onUp);
