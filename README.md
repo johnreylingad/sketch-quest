@@ -12,6 +12,7 @@ Plain HTML and JavaScript with no build step. Progress is saved in the browser, 
 - **Home:** your streak, this week's plan, and a guided session: a 2 minute warm-up, today's exercise with a timer, then a scan of your drawing.
 - **Streaks:** draw on any day to keep the streak going. You start with 1 streak freeze and earn another every 7 days in a row (you can hold up to 2). A freeze is used automatically when you miss a day.
 - **Journey:** 36 weeks in 3 grades. Grade 1 covers lines, shapes and forms. Grade 2 covers perspective, light and shading. Grade 3 covers gesture, figures, people and places. Tuesdays and Fridays are architecture days: line weight, hatching, plans and sections, building perspective, entourage, axonometrics and urban sketching.
+- **What should I draw?:** about 210 random prompts for objects, scenes and buildings, rated from 1 to 5 stars, each with a twist ("from below", "in 2-point perspective", "with cast shadows"). "For my week" picks a difficulty that matches your grade.
 - **Tools:** a gesture timer with built-in mannequin poses or your own reference photos, warm-up drills, and a free practice timer.
 - **Gallery:** your scans, with side by side comparison (Day 1 vs today).
 - **Scanner:** take a photo of your page. The app finds the paper, lets you drag the corners, straightens it, and cleans the lighting. It works best with the paper on a darker table.

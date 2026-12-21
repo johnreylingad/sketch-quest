@@ -590,6 +590,10 @@ const BADGES = [
   {id: 'gr1', name: 'Grade 1 done', d: 'Reach week 13', test: s => s.week >= 13},
   {id: 'gr2', name: 'Grade 2 done', d: 'Reach week 25', test: s => s.week >= 25},
   {id: 'gr3', name: 'Journey complete', d: 'Finish all 36 weeks', test: s => s.week > 36 || (s.week === 36 && s.milestones >= 36)},
+  {id: 'pr1', name: 'Dice roller', d: 'Finish your first random prompt', test: s => s.prompts >= 1},
+  {id: 'pr3', name: 'Stepping up', d: 'Finish a 3-star prompt', test: s => s.promptMax >= 3},
+  {id: 'pr5', name: 'Five stars', d: 'Finish a 5-star prompt', test: s => s.promptMax >= 5},
+  {id: 'prall', name: 'All-rounder', d: 'Finish 10 prompts in each category', test: s => s.promptCatMin >= 10},
   {id: 'early', name: 'Early bird', d: 'Finish a session before 8 AM', test: s => s.early >= 1},
   {id: 'owl', name: 'Night owl', d: 'Finish a session after 10 PM', test: s => s.late >= 1},
   {id: 'freeze', name: 'Saved by the freeze', d: 'Have a streak freeze save your streak', test: s => s.frozen >= 1}

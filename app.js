@@ -22,7 +22,7 @@ const nice = s => parse(s).toLocaleDateString(undefined, {weekday: 'short', mont
 function fresh() {
   return {v: 1, t: Date.now(), start: ymd(mondayOf(new Date())), days: {}, frozen: [], freezes: 1, best: 0,
     log: [], gestures: 0, ms: {}, badges: {}, frozenCount: 0, early: 0, late: 0,
-    set: {sound: true, warm: 2, gdur: 60, gcnt: 10, gsrc: 'built', wmin: 2, fmin: 15, autoUp: true}};
+    set: {sound: true, warm: 2, gdur: 60, gcnt: 10, gsrc: 'built', wmin: 2, fmin: 15, autoUp: true, pcat: 'any', plv: 'auto'}};
 }
 function norm(p) {
   const f = fresh(); p = Object.assign(f, p || {}); p.set = Object.assign(fresh().set, p.set || {});
@@ -75,7 +75,9 @@ function stats() {
   return {sessions: L.length, minutes: P.log.reduce((s, l) => s + (l.min || 0), 0), best: Math.max(P.best, streak()), streak: streak(),
     gestures: P.gestures, scans: scanCount, arch: L.filter(l => l.kind === 'arch').length,
     life: L.filter(l => l.life).length, liveBuildings: L.filter(l => l.bldg).length,
-    milestones: Object.keys(P.ms).length, week: rawWeek(), early: P.early, late: P.late, frozen: P.frozenCount};
+    milestones: Object.keys(P.ms).length,
+    prompts: L.filter(l => l.kind === 'prompt').length, promptMax: Math.max(0, ...L.filter(l => l.kind === 'prompt').map(l => l.level || 0)),
+    promptCatMin: Math.min(...['object', 'scene', 'building'].map(c => L.filter(l => l.kind === 'prompt' && l.cat === c).length)), week: rawWeek(), early: P.early, late: P.late, frozen: P.frozenCount};
 }
 function checkBadges() {
   const s = stats(); const got = [];
@@ -226,6 +228,7 @@ async function renderHome() {
 }
 $('h-start').onclick = () => startSession(todayTask());
 $('h-gesture').onclick = () => show('tools');
+$('h-prompt').onclick = () => { curPrompt = rollPrompt(P.set.pcat, P.set.plv, weekNo()); show('tools'); };
 $('h-scan').onclick = () => pickScan({kind: 'free', title: ''});
 
 /* ---------- SESSION ---------- */
@@ -242,7 +245,7 @@ function renderSession() {
   $('s-steps').querySelectorAll('span').forEach((s, j) => { s.className = j < i ? 'done' : j === i ? 'on' : ''; });
   $('s-steps').children[0].hidden = !(P.set.warm > 0) && S.step !== 'warm';
   const T = S.task, b = $('s-body');
-  const tag = T.kind === 'arch' ? '<span class="tag arch">Architecture</span>' : T.kind === 'free' ? '<span class="tag">Free practice</span>' : `<span class="tag">Week ${T.week}</span>`;
+  const tag = T.kind === 'prompt' ? `<span class="stars">${starTxt(T.level)}</span> <span class="tag">${esc(PROMPTS[T.cat].name)}</span>` : T.kind === 'arch' ? '<span class="tag arch">Architecture</span>' : T.kind === 'free' ? '<span class="tag">Free practice</span>' : `<span class="tag">Week ${T.week}</span>`;
   if (S.step === 'warm') {
     const total = (P.set.warm || 2) * 60;
     b.innerHTML = `<div class="sbox"><p class="mut">Warm-up, ${P.set.warm} minutes</p><h2>${esc(S.warm[0])}</h2><p class="how">${esc(S.warm[1])}</p>
@@ -261,9 +264,9 @@ function renderSession() {
   } else if (S.step === 'ex') {
     const total = T.min * 60;
     b.innerHTML = `<div class="sbox"><p class="mut">${tag}</p><h2>${esc(T.title)}</h2><p class="how">${esc(T.how)}</p>
-      ${T.week ? `<p class="tip"><b>This week:</b> ${esc(WEEKS[T.week - 1].f)}</p>` : ''}
+      ${T.week && T.kind !== 'prompt' ? `<p class="tip"><b>This week:</b> ${esc(WEEKS[T.week - 1].f)}</p>` : ''}
       <div class="clock" id="s-clock">${mmss(total)}</div><div class="ring"><i id="s-ring"></i></div>
-      <div class="row"><button class="btn pri" id="s-go">Start timer</button><button class="btn dark" id="s-done">I'm done</button><button class="btn" id="s-swap">Pick another exercise</button><button class="btn" id="s-quit">Cancel</button></div>
+      <div class="row"><button class="btn pri" id="s-go">Start timer</button><button class="btn dark" id="s-done">I'm done</button>${T.kind === 'prompt' ? '<button class="btn" id="s-reroll">Different prompt</button>' : ''}<button class="btn" id="s-swap">Pick another exercise</button><button class="btn" id="s-quit">Cancel</button></div>
       <div id="s-pick" hidden></div></div>`;
     let rang = false;
     const upd = () => {
@@ -277,6 +280,7 @@ function renderSession() {
     if (S.ec.running) $('s-go').textContent = 'Pause'; else if (S.ec.secs > 0) $('s-go').textContent = 'Resume';
     $('s-done').onclick = () => { S.ec.pause(); keepAwake(false); S.step = 'save'; renderSession(); };
     $('s-quit').onclick = quitSession;
+    $('s-swap').hidden = T.kind === 'prompt';
     $('s-swap').onclick = () => {
       const p = $('s-pick'); p.hidden = !p.hidden; if (p.hidden) return;
       const w = T.week || weekNo();
@@ -284,6 +288,7 @@ function renderSession() {
       p.innerHTML = `<div class="choose">${opts.map((o, k) => `<button data-k="${k}" aria-pressed="${o.e[0] === T.title}">${esc(o.e[0])}${o.kind === 'arch' ? '<span class="tag arch">Architecture</span>' : ''}<br><small class="mut">${o.e[2]} min</small></button>`).join('')}</div>`;
       p.querySelectorAll('button').forEach(x => x.onclick = () => { const o = opts[+x.dataset.k]; S.task = {kind: o.kind, week: w, title: o.e[0], how: o.e[1], min: o.e[2]}; renderSession(); });
     };
+    if ($('s-reroll')) $('s-reroll').onclick = () => { curPrompt = rollPrompt(T.cat, T.level, weekNo()); S.task = promptTask(curPrompt); renderSession(); };
     upd(); sTick = setInterval(upd, 250);
   } else {
     const mins = Math.max(1, Math.round((S.wc.secs + S.ec.secs) / 60));
@@ -300,7 +305,7 @@ function renderSession() {
     $('s-back').onclick = () => { S.step = 'ex'; renderSession(); };
     $('s-finish').onclick = () => {
       const T2 = S.task;
-      logSession({kind: T2.kind, title: T2.title, week: T2.week || weekNo(), min: mins, life: S.life, bldg: S.bldg, scans: S.scans.map(r => r.id)});
+      logSession({kind: T2.kind, cat: T2.cat, level: T2.level, title: T2.title, week: T2.week || weekNo(), min: mins, life: S.life, bldg: S.bldg, scans: S.scans.map(r => r.id)});
       const s = streak(); S = null; keepAwake(false);
       toast(s > 1 ? `Session saved. ${s} day streak!` : 'Session saved. Your streak has started!');
       show('home');
@@ -367,8 +372,27 @@ document.addEventListener('keydown', e => {
 });
 
 /* ---------- TOOLS ---------- */
-let myPhotos = [];
+let myPhotos = [], curPrompt = null;
+const starTxt = n => '★'.repeat(n) + '<span class="off">' + '★'.repeat(5 - n) + '</span>';
+function showPrompt() {
+  const p = curPrompt; $('pr-box').hidden = !p; $('pr-go').hidden = !p;
+  if (!p) return;
+  $('pr-stars').innerHTML = starTxt(p.level); $('pr-stars').setAttribute('aria-label', p.level + ' of 5 stars');
+  $('pr-catlbl').textContent = PROMPTS[p.cat].name; $('pr-min').textContent = 'About ' + p.min + ' minutes';
+  $('pr-subj').textContent = 'Draw ' + p.subject; $('pr-twist').textContent = p.twist + '.';
+  $('pr-roll').lastChild.textContent = 'Roll again';
+}
+function promptTask(p) {
+  return {kind: 'prompt', cat: p.cat, level: p.level, week: weekNo(), min: p.min,
+    title: p.subject.charAt(0).toUpperCase() + p.subject.slice(1) + ', ' + p.twist,
+    how: `Draw ${p.subject} ${p.twist}. Start with the big simple shapes, then the main proportions, then details. ` + ['Keep it loose.', 'Draw what you see, not what you know.', 'Look more than you draw.', 'Box it in first.', 'Commit to your lines.'][p.level - 1]};
+}
+$('pr-roll').onclick = () => { curPrompt = rollPrompt(P.set.pcat, P.set.plv, weekNo()); showPrompt(); };
+$('pr-go').onclick = () => { if (curPrompt) startSession(promptTask(curPrompt)); };
 function renderTools() {
+  seg('pr-cat', P.set.pcat, v => { P.set.pcat = v; save(true); });
+  seg('pr-lv', P.set.plv, v => { P.set.plv = v; save(true); });
+  showPrompt();
   seg('g-dur', P.set.gdur, v => { P.set.gdur = +v; save(true); });
   seg('g-cnt', P.set.gcnt, v => { P.set.gcnt = +v; save(true); });
   seg('g-src', P.set.gsrc, v => { P.set.gsrc = v; save(true); $('g-mine').hidden = v !== 'mine'; });

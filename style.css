@@ -59,8 +59,10 @@ svg{flex:none}
 .chip{background:var(--p1);border-radius:12px;padding:7px 12px;display:inline-flex;align-items:center;gap:7px;font-size:15px}
 .chip svg{width:18px;height:18px;color:var(--acc)}
 .chip:nth-child(2) svg{color:var(--blue)}
-.ctas{display:grid;grid-template-columns:2fr 1fr 1fr;gap:12px}
-@media(max-width:860px){.ctas{grid-template-columns:1fr}}
+.ctas{display:grid;grid-template-columns:1.3fr 1fr 1fr;gap:12px}
+.ctas .main{grid-row:span 2}
+.ctas .cta:last-child{grid-column:span 2}
+@media(max-width:860px){.ctas{grid-template-columns:1fr}.ctas .main{grid-row:auto}.ctas .cta:last-child{grid-column:auto}}
 .cta{display:flex;align-items:center;gap:16px;text-align:left;background:var(--p1);border:1px solid var(--line);padding:18px 20px;border-radius:20px;min-height:96px}
 .cta:hover{background:var(--p2)}
 .cta svg{width:40px;height:40px;color:var(--acc)}
@@ -133,6 +135,7 @@ svg{flex:none}
 .tools{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,320px),1fr));gap:16px;margin-top:18px}
 .card{border:1px solid var(--line);border-radius:20px;padding:20px;background:#fff}
 .card .btn.pri{margin-top:14px}
+.card .row .btn.pri{margin-top:0}
 .card.danger{border-color:#f3c4b8}
 .ic{width:22px;height:22px;color:var(--acc)}
 .fld{display:block;font-weight:800;margin-top:14px;font-size:15px}
@@ -236,3 +239,11 @@ textarea{min-height:80px;font-size:13px!important;font-family:ui-monospace,monos
  .cmp{grid-template-columns:1fr}
  .kpis{grid-template-columns:repeat(2,minmax(0,1fr))}
 }
+
+.card.wide{grid-column:1/-1}
+.prbox{margin-top:16px;background:var(--acc2);border-radius:16px;padding:16px 18px}
+.prmeta{display:flex;flex-wrap:wrap;gap:8px 12px;align-items:center}
+.stars{color:var(--gold);font-size:20px;letter-spacing:2px}
+.stars .off{color:#e6d8bf}
+.prtext{font:800 clamp(22px,4vw,30px)/1.2 "Bricolage Grotesque",sans-serif;margin-top:8px}
+.prtext em{font-style:normal;color:var(--acc)}
