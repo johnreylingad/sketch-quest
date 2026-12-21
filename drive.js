@@ -1,0 +1,111 @@
+/* Google Drive through Google Identity Services (browser token flow).
+   Scope drive.file: the app can only see files and folders it created itself. */
+const Drive = (() => {
+  const SCOPE = 'https://www.googleapis.com/auth/drive.file';
+  const FOLDER = 'Sketch Quest';
+  const K = {cid: 'sq.drive.cid', tok: 'sq.drive.tok', folder: 'sq.drive.folder', email: 'sq.drive.on'};
+  let client = null, gisLoading = null, pending = null;
+
+  const get = k => { try { return localStorage.getItem(k); } catch (e) { return null; } };
+  const set = (k, v) => { try { v == null ? localStorage.removeItem(k) : localStorage.setItem(k, v); } catch (e) {} };
+
+  const clientId = () => get(K.cid) || '';
+  const setClientId = id => { set(K.cid, id || null); client = null; set(K.tok, null); set(K.folder, null); };
+  const wasConnected = () => get(K.email) === '1';
+  function token() {
+    try { const t = JSON.parse(get(K.tok) || 'null'); if (t && t.exp > Date.now() + 60000) return t.v; } catch (e) {}
+    return null;
+  }
+
+  function loadGis() {
+    if (window.google && google.accounts && google.accounts.oauth2) return Promise.resolve();
+    if (gisLoading) return gisLoading;
+    gisLoading = new Promise((res, rej) => {
+      const s = document.createElement('script'); s.src = 'https://accounts.google.com/gsi/client'; s.async = true;
+      s.onload = () => res(); s.onerror = () => { gisLoading = null; rej(new Error('Could not reach Google. Check your connection.')); };
+      document.head.appendChild(s);
+    });
+    return gisLoading;
+  }
+
+  /* Must be called from a tap or click, because it may open a Google popup. */
+  async function connect() {
+    if (!clientId()) throw new Error('Add your Google client ID first.');
+    await loadGis();
+    if (!client) {
+      client = google.accounts.oauth2.initTokenClient({
+        client_id: clientId(), scope: SCOPE,
+        callback: r => {
+          const p = pending; pending = null; if (!p) return;
+          if (r.error) return p.rej(new Error(r.error_description || r.error));
+          set(K.tok, JSON.stringify({v: r.access_token, exp: Date.now() + (r.expires_in || 3600) * 1000}));
+          set(K.email, '1'); p.res(r.access_token);
+        },
+        error_callback: e => { const p = pending; pending = null; if (p) p.rej(new Error(e && e.type === 'popup_closed' ? 'Google sign-in was closed.' : 'Google sign-in did not finish.')); }
+      });
+    }
+    return new Promise((res, rej) => { pending = {res, rej}; client.requestAccessToken({prompt: wasConnected() ? '' : 'consent'}); });
+  }
+  function disconnect() {
+    const t = token(); set(K.tok, null); set(K.email, null); set(K.folder, null);
+    if (t && window.google && google.accounts) try { google.accounts.oauth2.revoke(t); } catch (e) {}
+  }
+
+  async function api(url, opt = {}) {
+    const t = token(); if (!t) { const e = new Error('Google Drive needs you to sign in again.'); e.auth = true; throw e; }
+    const res = await fetch(url, {...opt, headers: {...(opt.headers || {}), Authorization: 'Bearer ' + t}});
+    if (res.status === 401) { set(K.tok, null); const e = new Error('Google Drive needs you to sign in again.'); e.auth = true; throw e; }
+    if (!res.ok) { let m = 'Google Drive said ' + res.status; try { const j = await res.json(); if (j.error && j.error.message) m = j.error.message; } catch (e) {} throw new Error(m); }
+    return res.status === 204 ? null : res.json();
+  }
+  const q = s => encodeURIComponent(s);
+
+  async function folder() {
+    const cached = get(K.folder);
+    if (cached) {
+      try { const f = await api(`https://www.googleapis.com/drive/v3/files/${cached}?fields=id,trashed`); if (f && !f.trashed) return cached; } catch (e) { if (e.auth) throw e; }
+    }
+    const found = await api(`https://www.googleapis.com/drive/v3/files?q=${q(`name='${FOLDER}' and mimeType='application/vnd.google-apps.folder' and trashed=false`)}&fields=files(id)&spaces=drive`);
+    let id = found.files && found.files[0] && found.files[0].id;
+    if (!id) {
+      const f = await api('https://www.googleapis.com/drive/v3/files?fields=id', {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({name: FOLDER, mimeType: 'application/vnd.google-apps.folder'})});
+      id = f.id;
+    }
+    set(K.folder, id); return id;
+  }
+
+  async function multipart(meta, blob, method, fileId) {
+    const fd = new FormData();
+    fd.append('metadata', new Blob([JSON.stringify(meta)], {type: 'application/json'}));
+    fd.append('file', blob);
+    const url = fileId
+      ? `https://www.googleapis.com/upload/drive/v3/files/${fileId}?uploadType=multipart&fields=id,webViewLink`
+      : 'https://www.googleapis.com/upload/drive/v3/files?uploadType=multipart&fields=id,webViewLink';
+    return api(url, {method, body: fd});
+  }
+
+  async function uploadImage(blob, name, description) {
+    const parent = await folder();
+    return multipart({name, parents: [parent], description: description || ''}, blob, 'POST');
+  }
+
+  const PROG = 'sketch-quest-progress.json';
+  async function findFile(name) {
+    const parent = await folder();
+    const r = await api(`https://www.googleapis.com/drive/v3/files?q=${q(`name='${name}' and '${parent}' in parents and trashed=false`)}&fields=files(id,modifiedTime)`);
+    return r.files && r.files[0];
+  }
+  async function loadProgress() {
+    const f = await findFile(PROG); if (!f) return null;
+    return api(`https://www.googleapis.com/drive/v3/files/${f.id}?alt=media`);
+  }
+  async function saveProgress(obj) {
+    const blob = new Blob([JSON.stringify(obj)], {type: 'application/json'});
+    const f = await findFile(PROG);
+    if (f) return multipart({}, blob, 'PATCH', f.id);
+    const parent = await folder();
+    return multipart({name: PROG, parents: [parent], mimeType: 'application/json'}, blob, 'POST');
+  }
+
+  return {clientId, setClientId, token, connect, disconnect, wasConnected, uploadImage, loadProgress, saveProgress};
+})();

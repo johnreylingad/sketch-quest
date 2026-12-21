@@ -1,0 +1,299 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="theme-color" content="#ffffff">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="Sketch Quest">
+<meta name="apple-mobile-web-app-status-bar-style" content="default">
+<link rel="apple-touch-icon" href="icon.png">
+<link rel="icon" href="icon.png">
+<link rel="manifest" href="manifest.json">
+<title>Sketch Quest</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:opsz,wght@12..96,600;12..96,800&family=Nunito+Sans:opsz,wght@6..12,400;6..12,700;6..12,800&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<svg width="0" height="0" style="position:absolute" aria-hidden="true">
+ <symbol id="i-flame" viewBox="0 0 24 24"><path fill="currentColor" d="M12 2c1 3.5 5 6 5 11a5 5 0 0 1-10 0c0-2 .8-3.4 2-4.5.2 1.6 1 2.6 2 3 0-3.2-.4-6.3 1-9.5z"/></symbol>
+ <symbol id="i-snow" viewBox="0 0 24 24"><path fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" d="M12 2v20M3.3 7l17.4 10M3.3 17L20.7 7M9 4l3 2 3-2M9 20l3-2 3 2"/></symbol>
+ <symbol id="i-pencil" viewBox="0 0 24 24"><path fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round" d="M4 20l1-5L16 4l4 4L9 19zM14 6l4 4"/></symbol>
+ <symbol id="i-cam" viewBox="0 0 24 24"><path fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round" d="M3 8h4l2-3h6l2 3h4v11H3z"/><circle cx="12" cy="13" r="3.5" fill="none" stroke="currentColor" stroke-width="2"/></symbol>
+ <symbol id="i-timer" viewBox="0 0 24 24"><circle cx="12" cy="13" r="8" fill="none" stroke="currentColor" stroke-width="2"/><path stroke="currentColor" stroke-width="2" stroke-linecap="round" d="M12 13V9M9 2h6"/></symbol>
+ <symbol id="i-bldg" viewBox="0 0 24 24"><path fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round" d="M3 21h18M5 21V8l7-5 7 5v13M9 21v-5h6v5M9 11h.01M15 11h.01"/></symbol>
+ <symbol id="i-check" viewBox="0 0 24 24"><path fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" d="M5 12l5 5 9-10"/></symbol>
+ <symbol id="i-cloud" viewBox="0 0 24 24"><path fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round" d="M7 18a4 4 0 0 1-.5-8A6 6 0 0 1 18 9a4.5 4.5 0 0 1-.5 9z"/></symbol>
+ <symbol id="i-badge" viewBox="0 0 24 24"><circle cx="12" cy="9" r="6" fill="none" stroke="currentColor" stroke-width="2"/><path fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round" d="M8.5 14L7 22l5-3 5 3-1.5-8"/></symbol>
+</svg>
+
+<nav class="nav" aria-label="Main">
+ <a href="#home" data-v="home" class="brand"><svg><use href="#i-pencil"/></svg>Sketch Quest</a>
+ <a href="#journey" data-v="journey">Journey</a>
+ <a href="#tools" data-v="tools">Tools</a>
+ <a href="#gallery" data-v="gallery">Gallery</a>
+ <a href="#badges" data-v="badges">Badges</a>
+ <a href="#stats" data-v="stats">Stats</a>
+ <a href="#settings" data-v="settings" class="end">Settings</a>
+</nav>
+
+<main>
+<!-- HOME -->
+<section id="v-home" class="view">
+ <div class="band"><div class="wrap hero">
+  <div class="streakbox" id="streakbox">
+   <svg class="fl"><use href="#i-flame"/></svg>
+   <b id="h-streak">0</b><span id="h-streaklbl">day streak</span>
+  </div>
+  <div>
+   <h1 id="h-greet">Let's draw</h1>
+   <p class="mut" id="h-sub"></p>
+   <div class="weekdots" id="h-weekdots" aria-label="This week"></div>
+   <div class="chips">
+    <span class="chip"><svg><use href="#i-flame"/></svg><span>Best <b id="h-best">0</b></span></span>
+    <span class="chip"><svg><use href="#i-snow"/></svg><span><b id="h-frz">0</b> <span id="h-frzl">streak freezes</span></span></span>
+    <span class="chip"><svg><use href="#i-pencil"/></svg><span><b id="h-sess">0</b> <span id="h-sessl">sessions</span></span></span>
+   </div>
+  </div>
+ </div></div>
+ <div class="band"><div class="wrap">
+  <div class="ctas">
+   <button class="cta main" id="h-start">
+    <svg><use href="#i-pencil"/></svg>
+    <span><b id="h-starttitle">Start today's practice</b><span id="h-startsub"></span></span>
+   </button>
+   <button class="cta" id="h-gesture"><svg><use href="#i-timer"/></svg><span><b>Gesture timer</b><span>Timed poses: 30s, 1m, 2m</span></span></button>
+   <button class="cta" id="h-scan"><svg><use href="#i-cam"/></svg><span><b>Scan a drawing</b><span>Crop, clean and save to Drive</span></span></button>
+  </div>
+ </div></div>
+ <div class="band alt"><div class="wrap">
+  <div class="jhead"><h2 id="h-wktitle">This week</h2><span class="mut" id="h-wkfocus"></span></div>
+  <ol class="plan" id="h-plan"></ol>
+ </div></div>
+ <div class="band" id="h-recentband"><div class="wrap">
+  <h2>Recent drawings</h2>
+  <div class="strip" id="h-recent"></div>
+ </div></div>
+</section>
+
+<!-- SESSION -->
+<section id="v-session" class="view">
+ <div class="band"><div class="wrap narrow">
+  <div class="steps" id="s-steps"><span>1 Warm up</span><span>2 Exercise</span><span>3 Save</span></div>
+  <div id="s-body"></div>
+ </div></div>
+</section>
+
+<!-- JOURNEY -->
+<section id="v-journey" class="view">
+ <div class="band"><div class="wrap">
+  <h1>Your 36-week journey</h1>
+  <div class="jhead"><span class="big" id="j-now">Week 1 of 36</span><span class="mut" id="j-nowsub"></span></div>
+  <div class="weeks" id="j-weeks"></div>
+  <div class="phases" id="j-phases"></div>
+ </div></div>
+ <div class="band alt"><div class="wrap" id="j-detail"></div></div>
+</section>
+
+<!-- TOOLS -->
+<section id="v-tools" class="view">
+ <div class="band"><div class="wrap">
+  <h1>Tools</h1>
+  <div class="tools">
+   <div class="card">
+    <h3>Gesture timer</h3>
+    <p class="mut">Draw each pose before the time runs out. Capture the movement first and skip details.</p>
+    <label class="fld">Seconds per pose
+     <div class="seg" id="g-dur"><button data-v="30">30s</button><button data-v="60">1m</button><button data-v="120">2m</button><button data-v="300">5m</button></div></label>
+    <label class="fld">Number of poses
+     <div class="seg" id="g-cnt"><button data-v="5">5</button><button data-v="10">10</button><button data-v="20">20</button></div></label>
+    <label class="fld">Poses from
+     <div class="seg" id="g-src"><button data-v="built">Built-in figures</button><button data-v="mine">My photos</button></div></label>
+    <div id="g-mine" hidden>
+     <p class="mut small">Pick reference photos from your device. They stay on this device and are not uploaded.</p>
+     <input type="file" id="g-files" accept="image/*" multiple>
+     <p class="small" id="g-filecount"></p>
+    </div>
+    <button class="btn pri" id="g-go">Start gestures</button>
+   </div>
+   <div class="card">
+    <h3>Warm-up drills</h3>
+    <p class="mut">Rotate through drills with a beep at each change. A good warm-up is 2 to 5 minutes.</p>
+    <label class="fld">Minutes
+     <div class="seg" id="w-min"><button data-v="2">2</button><button data-v="5">5</button><button data-v="10">10</button></div></label>
+    <button class="btn pri" id="w-go">Start warm-up</button>
+   </div>
+   <div class="card">
+    <h3>Free practice</h3>
+    <p class="mut">Drawing something of your own? Time it and log it. It counts toward your streak.</p>
+    <label class="fld">Minutes
+     <div class="seg" id="f-min"><button data-v="10">10</button><button data-v="15">15</button><button data-v="30">30</button><button data-v="60">60</button></div></label>
+    <button class="btn pri" id="f-go">Start free practice</button>
+   </div>
+  </div>
+ </div></div>
+</section>
+
+<!-- TIMER / GESTURE STAGE -->
+<section id="v-stage" class="view">
+ <div class="stage">
+  <div class="stagebar">
+   <button class="btn" id="st-quit">End</button>
+   <span id="st-count"></span>
+   <span class="sttime" id="st-time">0:30</span>
+   <button class="btn" id="st-pause">Pause</button>
+   <button class="btn" id="st-next">Next</button>
+  </div>
+  <div class="stageprog"><i id="st-prog"></i></div>
+  <div class="stagebody" id="st-body"></div>
+ </div>
+</section>
+
+<!-- GALLERY -->
+<section id="v-gallery" class="view">
+ <div class="band"><div class="wrap">
+  <div class="ghead">
+   <h1>Gallery</h1>
+   <div class="gbtns">
+    <button class="btn" id="ga-compare">Compare two</button>
+    <button class="btn pri" id="ga-scan"><svg><use href="#i-cam"/></svg>Scan a drawing</button>
+   </div>
+  </div>
+  <p class="mut" id="ga-info"></p>
+  <div class="cmp" id="ga-cmp" hidden></div>
+  <div class="grid" id="ga-grid"></div>
+ </div></div>
+</section>
+
+<!-- BADGES -->
+<section id="v-badges" class="view">
+ <div class="band"><div class="wrap">
+  <h1>Badges</h1>
+  <p class="mut" id="b-sub"></p>
+  <div class="badges" id="b-list"></div>
+ </div></div>
+</section>
+
+<!-- STATS -->
+<section id="v-stats" class="view">
+ <div class="band"><div class="wrap">
+  <h1>Stats</h1>
+  <div class="kpis" id="t-kpis"></div>
+  <h2 class="mt">Last 20 weeks</h2>
+  <div class="heat" id="t-heat"></div>
+  <p class="mut small">Each square is a day. Darker means more minutes. Blue days were saved by a streak freeze.</p>
+  <h2 class="mt">Recent sessions</h2>
+  <div id="t-log"></div>
+ </div></div>
+</section>
+
+<!-- SETTINGS -->
+<section id="v-settings" class="view">
+ <div class="band"><div class="wrap narrow">
+  <h1>Settings</h1>
+
+  <div class="card mt">
+   <h3><svg class="ic"><use href="#i-cloud"/></svg> Google Drive</h3>
+   <p class="mut">Scans are saved to a "Sketch Quest" folder in your Drive. Your progress is backed up there too, so your phone and PC stay in step. The app can only see files it made itself.</p>
+   <div id="dr-nocid">
+    <label class="fld">Google client ID
+     <input id="dr-cid" placeholder="1234-abc.apps.googleusercontent.com" autocomplete="off"></label>
+    <p class="small mut">A one-time setup. The steps are in the <a href="https://github.com/johnreylingad/sketch-quest#google-drive-setup" target="_blank" rel="noopener">README</a>.</p>
+    <button class="btn" id="dr-savecid">Save client ID</button>
+   </div>
+   <div id="dr-hascid" hidden>
+    <p id="dr-status" class="drs"></p>
+    <div class="row">
+     <button class="btn pri" id="dr-connect">Connect Google Drive</button>
+     <button class="btn" id="dr-upall">Upload pending scans</button>
+     <button class="btn" id="dr-sync">Sync progress now</button>
+    </div>
+    <label class="tog"><input type="checkbox" id="dr-auto"> Upload new scans automatically</label>
+    <button class="link" id="dr-clearcid">Change client ID</button>
+   </div>
+  </div>
+
+  <div class="card mt">
+   <h3>Journey</h3>
+   <p class="mut" id="se-startinfo"></p>
+   <label class="fld">Jump to week
+    <select id="se-week"></select></label>
+   <button class="btn" id="se-setweek">Set week</button>
+  </div>
+
+  <div class="card mt">
+   <h3>Practice</h3>
+   <label class="tog"><input type="checkbox" id="se-sound"> Beeps for timers</label>
+   <label class="fld">Warm-up before each session
+    <div class="seg" id="se-warm"><button data-v="0">Skip</button><button data-v="2">2 min</button><button data-v="5">5 min</button></div></label>
+  </div>
+
+  <div class="card mt">
+   <h3>Progress code</h3>
+   <p class="mut">Copy this to move your progress to another device without Drive. Scans are not included.</p>
+   <textarea id="se-exp" readonly aria-label="Your progress code"></textarea>
+   <div class="row"><button class="btn" id="se-copy">Copy code</button></div>
+   <label class="fld">Paste a progress code
+    <textarea id="se-imp"></textarea></label>
+   <button class="btn" id="se-impgo">Load code</button>
+  </div>
+
+  <div class="card mt danger">
+   <h3>Reset</h3>
+   <p class="mut">Clears streaks, sessions and badges on this device. Scans are kept unless you also clear them.</p>
+   <div class="row"><button class="btn" id="se-reset">Reset progress</button><button class="btn" id="se-wipe">Delete all scans on this device</button></div>
+  </div>
+ </div></div>
+</section>
+</main>
+
+<!-- SCANNER -->
+<div class="scanner" id="scanner" hidden>
+ <div class="scbar">
+  <button class="btn" id="sc-cancel">Cancel</button>
+  <b id="sc-title">Adjust the corners</b>
+  <button class="btn pri" id="sc-next">Next</button>
+ </div>
+ <div class="scstage" id="sc-stage"><canvas id="sc-canvas"></canvas></div>
+ <div class="scfoot" id="sc-foot">
+  <div class="row" id="sc-adjust">
+   <button class="btn" id="sc-auto">Auto detect</button>
+   <button class="btn" id="sc-full">Whole photo</button>
+   <button class="btn" id="sc-rot">Rotate</button>
+  </div>
+  <div id="sc-finish" hidden>
+   <div class="seg" id="sc-filter"><button data-v="clean">Clean</button><button data-v="bw">Black and white</button><button data-v="orig">Original</button></div>
+   <input id="sc-name" placeholder="Title (optional)" aria-label="Title">
+  </div>
+ </div>
+</div>
+<input type="file" id="sc-file" accept="image/*" capture="environment" hidden>
+
+<!-- viewer -->
+<div class="viewer" id="viewer" hidden>
+ <div class="scbar">
+  <button class="btn" id="vw-close">Close</button>
+  <b id="vw-title"></b>
+  <span></span>
+ </div>
+ <div class="vwimg"><img id="vw-img" alt=""></div>
+ <div class="scfoot"><p class="small mut" id="vw-meta"></p>
+  <div class="row"><button class="btn" id="vw-dl">Download</button><button class="btn" id="vw-up">Upload to Drive</button><button class="btn" id="vw-del">Delete</button></div>
+ </div>
+</div>
+
+<div class="modal" id="modal" hidden><div class="mbox" role="dialog" aria-modal="true" aria-labelledby="m-t">
+ <h3 id="m-t"></h3><p id="m-b" class="mut"></p>
+ <div class="row end"><button class="btn" id="m-no">Cancel</button><button class="btn pri" id="m-yes">Yes</button></div>
+</div></div>
+<div class="toast" id="toast" role="status" aria-live="polite"></div>
+
+<script src="curriculum.js"></script>
+<script src="poses.js"></script>
+<script src="scan.js"></script>
+<script src="drive.js"></script>
+<script src="app.js"></script>
+</body>
+</html>

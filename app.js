@@ -1,0 +1,629 @@
+/* Sketch Quest: daily drawing practice with streaks, a 36-week journey and scans to Google Drive. */
+'use strict';
+const $ = id => document.getElementById(id);
+const esc = s => String(s == null ? '' : s).replace(/[&<>"']/g, c => ({'&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'}[c]));
+const KEY = 'sketchquest.v1';
+const DAYN = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
+// which exercise each weekday uses: [track, index]
+const DAYPLAN = [['main', 0], ['arch', 0], ['main', 1], ['main', 2], ['arch', 1], ['main', 3], ['main', 4]];
+
+/* ---------- dates ---------- */
+const pad = n => String(n).padStart(2, '0');
+const ymd = d => d.getFullYear() + '-' + pad(d.getMonth() + 1) + '-' + pad(d.getDate());
+const parse = s => { const [y, m, d] = s.split('-').map(Number); return new Date(y, m - 1, d); };
+const addDays = (d, n) => { const x = new Date(d); x.setDate(x.getDate() + n); return x; };
+const dayIdx = d => (d.getDay() + 6) % 7; // Monday = 0
+const mondayOf = d => addDays(new Date(d.getFullYear(), d.getMonth(), d.getDate()), -dayIdx(d));
+const daysBetween = (a, b) => Math.round((parse(b) - parse(a)) / 864e5);
+const today = () => ymd(new Date());
+const nice = s => parse(s).toLocaleDateString(undefined, {weekday: 'short', month: 'short', day: 'numeric'});
+
+/* ---------- state ---------- */
+function fresh() {
+  return {v: 1, t: Date.now(), start: ymd(mondayOf(new Date())), days: {}, frozen: [], freezes: 1, best: 0,
+    log: [], gestures: 0, ms: {}, badges: {}, frozenCount: 0, early: 0, late: 0,
+    set: {sound: true, warm: 2, gdur: 60, gcnt: 10, gsrc: 'built', wmin: 2, fmin: 15, autoUp: true}};
+}
+function norm(p) {
+  const f = fresh(); p = Object.assign(f, p || {}); p.set = Object.assign(fresh().set, p.set || {});
+  if (!Array.isArray(p.log)) p.log = []; if (!Array.isArray(p.frozen)) p.frozen = [];
+  return p;
+}
+let P = (() => { try { return norm(JSON.parse(localStorage.getItem(KEY) || 'null')); } catch (e) { return fresh(); } })();
+function save(quiet) {
+  P.t = Date.now();
+  try { localStorage.setItem(KEY, JSON.stringify(P)); } catch (e) {}
+  if (!quiet) cloudSoon();
+}
+
+/* ---------- streaks ---------- */
+const covered = d => !!P.days[d] || P.frozen.includes(d);
+function applyFreezes() {
+  const t = today(), y = ymd(addDays(parse(t), -1));
+  if (covered(y)) return;
+  // find the last covered day in the past 60 days
+  let last = null;
+  for (let i = 2; i < 60; i++) { const d = ymd(addDays(parse(t), -i)); if (covered(d)) { last = d; break; } }
+  if (!last) return;
+  const gap = daysBetween(last, y); // missed days, yesterday included
+  if (gap >= 1 && gap <= P.freezes) {
+    for (let i = 1; i <= gap; i++) P.frozen.push(ymd(addDays(parse(last), i)));
+    P.freezes -= gap; P.frozenCount += 1; save(true);
+    setTimeout(() => toast(gap === 1 ? 'A streak freeze saved your streak yesterday' : `${gap} streak freezes saved your streak`), 800);
+  }
+}
+function streak() {
+  let d = parse(today()); if (!covered(today())) d = addDays(d, -1);
+  let n = 0; while (covered(ymd(d))) { n++; d = addDays(d, -1); }
+  return n;
+}
+
+/* ---------- journey ---------- */
+function weekNo() { return Math.max(1, Math.min(36, Math.floor(daysBetween(P.start, today()) / 7) + 1)); }
+function rawWeek() { return Math.floor(daysBetween(P.start, today()) / 7) + 1; }
+const gradeOf = w => GRADES[Math.min(2, Math.floor((w - 1) / 12))];
+function task(w, di) {
+  const W = WEEKS[w - 1], [tr, i] = DAYPLAN[di];
+  const e = tr === 'arch' ? W.ar[i] : W.ex[i];
+  return {kind: tr, week: w, day: di, title: e[0], how: e[1], min: e[2]};
+}
+const todayTask = () => task(weekNo(), dayIdx(new Date()));
+
+/* ---------- stats + badges ---------- */
+function stats() {
+  const L = P.log.filter(l => l.kind !== 'warmup');
+  return {sessions: L.length, minutes: P.log.reduce((s, l) => s + (l.min || 0), 0), best: Math.max(P.best, streak()), streak: streak(),
+    gestures: P.gestures, scans: scanCount, arch: L.filter(l => l.kind === 'arch').length,
+    life: L.filter(l => l.life).length, liveBuildings: L.filter(l => l.bldg).length,
+    milestones: Object.keys(P.ms).length, week: rawWeek(), early: P.early, late: P.late, frozen: P.frozenCount};
+}
+function checkBadges() {
+  const s = stats(); const got = [];
+  BADGES.forEach(b => { if (!P.badges[b.id] && b.test(s)) { P.badges[b.id] = today(); got.push(b.name); } });
+  if (got.length) { save(); setTimeout(() => toast('Badge earned: ' + got.join(', ')), 900); }
+}
+
+/* ---------- logging a session ---------- */
+function logSession(e) {
+  const t = today(), now = new Date();
+  const counts = e.kind !== 'warmup';
+  const before = streak();
+  e.d = t; e.ts = Date.now(); e.min = Math.max(1, Math.round(e.min || 1));
+  P.log.unshift(e); if (P.log.length > 1500) P.log.length = 1500;
+  if (counts) {
+    P.days[t] = P.days[t] || {m: 0, n: 0}; P.days[t].m += e.min; P.days[t].n += 1;
+    if (now.getHours() < 8) P.early++; if (now.getHours() >= 22) P.late++;
+    const s = streak();
+    if (s > before && s > 0 && s % 7 === 0 && P.freezes < 2) { P.freezes++; setTimeout(() => toast('You earned a streak freeze for ' + s + ' days in a row'), 1600); }
+    P.best = Math.max(P.best, s);
+  }
+  save(); checkBadges();
+}
+
+/* ---------- small helpers ---------- */
+let toastT = null;
+function toast(m) { const t = $('toast'); t.textContent = m; t.classList.add('on'); clearTimeout(toastT); toastT = setTimeout(() => t.classList.remove('on'), 3200); }
+window.toast = toast;
+function ask(title, body, yes, yesLabel) {
+  $('m-t').textContent = title; $('m-b').textContent = body; $('m-yes').textContent = yesLabel || 'Yes';
+  $('modal').hidden = false;
+  $('m-yes').onclick = () => { $('modal').hidden = true; yes(); };
+  $('m-no').onclick = () => { $('modal').hidden = true; };
+}
+let actx = null;
+function beep(f = 880, ms = 160) {
+  if (!P.set.sound) return;
+  try {
+    actx = actx || new (window.AudioContext || window.webkitAudioContext)();
+    const o = actx.createOscillator(), g = actx.createGain();
+    o.frequency.value = f; o.connect(g); g.connect(actx.destination);
+    g.gain.setValueAtTime(.2, actx.currentTime); g.gain.exponentialRampToValueAtTime(.001, actx.currentTime + ms / 1000);
+    o.start(); o.stop(actx.currentTime + ms / 1000);
+  } catch (e) {}
+}
+const mmss = s => { s = Math.max(0, Math.round(s)); return Math.floor(s / 60) + ':' + pad(s % 60); };
+function seg(id, val, on) {
+  document.querySelectorAll('#' + id + ' button').forEach(b => {
+    b.setAttribute('aria-pressed', String(b.dataset.v === String(val)));
+    b.onclick = () => { on(b.dataset.v); seg(id, b.dataset.v, on); };
+  });
+}
+let wakeLock = null;
+async function keepAwake(on) {
+  try {
+    if (on && 'wakeLock' in navigator && !wakeLock) { wakeLock = await navigator.wakeLock.request('screen'); wakeLock.addEventListener('release', () => wakeLock = null); }
+    if (!on && wakeLock) { wakeLock.release(); wakeLock = null; }
+  } catch (e) {}
+}
+
+/* A clock that survives the phone locking or the tab sleeping. */
+class Clock {
+  constructor() { this.acc = 0; this.at = 0; }
+  get running() { return !!this.at; }
+  start() { if (!this.at) this.at = Date.now(); }
+  pause() { if (this.at) { this.acc += Date.now() - this.at; this.at = 0; } }
+  get secs() { return (this.acc + (this.at ? Date.now() - this.at : 0)) / 1000; }
+}
+
+/* ---------- IndexedDB for scans ---------- */
+const DB = (() => {
+  let dbp = null;
+  const open = () => dbp || (dbp = new Promise((res, rej) => {
+    const r = indexedDB.open('sketchquest', 1);
+    r.onupgradeneeded = () => r.result.createObjectStore('scans', {keyPath: 'id'});
+    r.onsuccess = () => res(r.result); r.onerror = () => rej(r.error);
+  }));
+  const tx = async (mode, fn) => { const db = await open(); return new Promise((res, rej) => { const t = db.transaction('scans', mode); const s = t.objectStore('scans'); const out = fn(s); t.oncomplete = () => res(out && out.result !== undefined ? out.result : out); t.onerror = () => rej(t.error); }); };
+  return {
+    put: v => tx('readwrite', s => s.put(v)),
+    get: id => tx('readonly', s => s.get(id)),
+    del: id => tx('readwrite', s => s.delete(id)),
+    clear: () => tx('readwrite', s => s.clear()),
+    all: () => tx('readonly', s => s.getAll()).then(a => (a || []).sort((x, y) => y.ts - x.ts))
+  };
+})();
+let scanCount = 0;
+async function refreshScanCount() { try { scanCount = (await DB.all()).length; } catch (e) {} }
+
+/* ---------- routing ---------- */
+let view = 'home';
+const MAIN = ['home', 'journey', 'tools', 'gallery', 'badges', 'stats', 'settings'];
+function show(v) {
+  if (v === 'session' && !S) v = 'home';
+  if (v === 'stage' && !ST) v = 'tools';
+  if (view === 'stage' && v !== 'stage') stopStage();
+  view = v;
+  document.querySelectorAll('.view').forEach(s => s.classList.toggle('on', s.id === 'v-' + v));
+  document.querySelectorAll('.nav a').forEach(a => a.classList.toggle('on', a.dataset.v === v));
+  if (location.hash.slice(1) !== v && MAIN.includes(v)) history.replaceState(null, '', '#' + v);
+  window.scrollTo(0, 0);
+  ({home: renderHome, journey: renderJourney, tools: renderTools, gallery: renderGallery, badges: renderBadges, stats: renderStats, settings: renderSettings, session: renderSession}[v] || (() => {}))();
+}
+window.addEventListener('hashchange', () => { const v = location.hash.slice(1); if (MAIN.includes(v) && v !== view) show(v); });
+
+/* ---------- HOME ---------- */
+function greet() { const h = new Date().getHours(); return h < 12 ? 'Good morning' : h < 18 ? 'Good afternoon' : 'Good evening'; }
+async function renderHome() {
+  applyFreezes();
+  const s = streak(), w = weekNo(), G = gradeOf(w), did = !!P.days[today()];
+  $('h-streak').textContent = s;
+  $('h-streaklbl').textContent = 'day streak';
+  $('streakbox').classList.toggle('cold', s === 0);
+  $('h-greet').textContent = did ? 'Nice work today' : s ? greet() + '. Keep it going' : greet() + '. Let\'s draw';
+  $('h-sub').textContent = `Week ${w} of 36. ${G.name}: ${G.sub}.`;
+  $('h-best').textContent = Math.max(P.best, s); $('h-frz').textContent = P.freezes; $('h-frzl').textContent = P.freezes === 1 ? 'streak freeze' : 'streak freezes';
+  const ns = stats().sessions; $('h-sess').textContent = ns; $('h-sessl').textContent = ns === 1 ? 'session' : 'sessions';
+  // week dots
+  const mon = mondayOf(new Date());
+  $('h-weekdots').innerHTML = DAYN.map((n, i) => {
+    const d = ymd(addDays(mon, i)); const c = P.days[d] ? 'done' : P.frozen.includes(d) ? 'frz' : '';
+    return `<div class="wd ${c} ${d === today() ? 'today' : ''}" title="${nice(d)}"><i>${c === 'done' ? '<svg><use href="#i-check"/></svg>' : c === 'frz' ? '<svg><use href="#i-snow"/></svg>' : ''}</i>${n}</div>`;
+  }).join('');
+  // CTA
+  const T = todayTask();
+  $('h-start').classList.toggle('done', did);
+  $('h-starttitle').textContent = did ? 'Done for today. Go again?' : 'Start today\'s practice';
+  $('h-startsub').textContent = `${T.kind === 'arch' ? 'Architecture: ' : ''}${T.title}. About ${T.min + (P.set.warm || 0)} minutes.`;
+  // this week's plan
+  const W = WEEKS[w - 1];
+  $('h-wktitle').textContent = `Week ${w}: ${W.t}`;
+  $('h-wkfocus').textContent = W.f;
+  $('h-plan').innerHTML = DAYN.map((n, i) => {
+    const t = task(w, i), d = ymd(addDays(mon, i));
+    const done = P.log.some(l => l.d === d && l.title === t.title);
+    return `<li class="${d === today() ? 'today' : ''}"><span class="d">${n}</span>
+      <button class="t" data-day="${i}" style="text-align:left;min-height:44px">${esc(t.title)}${t.kind === 'arch' ? '<span class="tag arch">Architecture</span>' : ''}<small>${t.min} min</small></button>
+      ${done ? '<span class="ok" aria-label="Done"><svg><use href="#i-check"/></svg></span>' : '<span></span>'}</li>`;
+  }).join('');
+  $('h-plan').querySelectorAll('button[data-day]').forEach(b => b.onclick = () => startSession(task(w, +b.dataset.day)));
+  // recent scans
+  try {
+    const all = (await DB.all()).slice(0, 12);
+    $('h-recentband').hidden = !all.length;
+    $('h-recent').innerHTML = all.map(r => `<img src="${r.thumb}" alt="${esc(r.title)}" data-id="${esc(r.id)}">`).join('');
+    $('h-recent').querySelectorAll('img').forEach(i => i.onclick = () => openViewer(i.dataset.id));
+  } catch (e) { $('h-recentband').hidden = true; }
+}
+$('h-start').onclick = () => startSession(todayTask());
+$('h-gesture').onclick = () => show('tools');
+$('h-scan').onclick = () => pickScan({kind: 'free', title: ''});
+
+/* ---------- SESSION ---------- */
+let S = null, sTick = null;
+function startSession(t) {
+  S = {task: t, step: P.set.warm > 0 ? 'warm' : 'ex', warm: WARMUPS[Math.floor(Math.random() * WARMUPS.length)],
+    wc: new Clock(), ec: new Clock(), life: false, bldg: false, scans: []};
+  show('session');
+}
+function renderSession() {
+  if (!S) return show('home');
+  clearInterval(sTick);
+  const st = ['warm', 'ex', 'save'], i = st.indexOf(S.step);
+  $('s-steps').querySelectorAll('span').forEach((s, j) => { s.className = j < i ? 'done' : j === i ? 'on' : ''; });
+  $('s-steps').children[0].hidden = !(P.set.warm > 0) && S.step !== 'warm';
+  const T = S.task, b = $('s-body');
+  const tag = T.kind === 'arch' ? '<span class="tag arch">Architecture</span>' : T.kind === 'free' ? '<span class="tag">Free practice</span>' : `<span class="tag">Week ${T.week}</span>`;
+  if (S.step === 'warm') {
+    const total = (P.set.warm || 2) * 60;
+    b.innerHTML = `<div class="sbox"><p class="mut">Warm-up, ${P.set.warm} minutes</p><h2>${esc(S.warm[0])}</h2><p class="how">${esc(S.warm[1])}</p>
+      <div class="clock" id="s-clock">${mmss(total)}</div><div class="ring"><i id="s-ring"></i></div>
+      <div class="row"><button class="btn pri" id="s-go">Start</button><button class="btn" id="s-skip">Skip warm-up</button><button class="btn" id="s-quit">Cancel</button></div></div>`;
+    const upd = () => {
+      const left = total - S.wc.secs;
+      $('s-clock').textContent = mmss(left); $('s-ring').style.width = Math.min(100, S.wc.secs / total * 100) + '%';
+      if (left <= 0) { beep(660); beep(990, 300); S.wc.pause(); S.step = 'ex'; renderSession(); }
+    };
+    $('s-go').onclick = () => { if (S.wc.running) { S.wc.pause(); $('s-go').textContent = 'Resume'; } else { S.wc.start(); keepAwake(true); $('s-go').textContent = 'Pause'; } };
+    if (S.wc.running) $('s-go').textContent = 'Pause'; else if (S.wc.secs > 0) $('s-go').textContent = 'Resume';
+    $('s-skip').onclick = () => { S.wc.pause(); S.step = 'ex'; renderSession(); };
+    $('s-quit').onclick = quitSession;
+    upd(); sTick = setInterval(upd, 250);
+  } else if (S.step === 'ex') {
+    const total = T.min * 60;
+    b.innerHTML = `<div class="sbox"><p class="mut">${tag}</p><h2>${esc(T.title)}</h2><p class="how">${esc(T.how)}</p>
+      ${T.week ? `<p class="tip"><b>This week:</b> ${esc(WEEKS[T.week - 1].f)}</p>` : ''}
+      <div class="clock" id="s-clock">${mmss(total)}</div><div class="ring"><i id="s-ring"></i></div>
+      <div class="row"><button class="btn pri" id="s-go">Start timer</button><button class="btn dark" id="s-done">I'm done</button><button class="btn" id="s-swap">Pick another exercise</button><button class="btn" id="s-quit">Cancel</button></div>
+      <div id="s-pick" hidden></div></div>`;
+    let rang = false;
+    const upd = () => {
+      const left = total - S.ec.secs, c = $('s-clock');
+      c.textContent = left >= 0 ? mmss(left) : '+' + mmss(-left); c.classList.toggle('over', left < 0);
+      $('s-ring').style.width = Math.min(100, S.ec.secs / total * 100) + '%';
+      if (left <= 0 && !rang && S.ec.running) { rang = true; beep(660); setTimeout(() => beep(990, 300), 200); toast('Time! Finish up, or keep going if you\'re in the zone.'); }
+    };
+    if (S.ec.secs >= total) rang = true;
+    $('s-go').onclick = () => { if (S.ec.running) { S.ec.pause(); $('s-go').textContent = 'Resume'; } else { S.ec.start(); keepAwake(true); $('s-go').textContent = 'Pause'; } };
+    if (S.ec.running) $('s-go').textContent = 'Pause'; else if (S.ec.secs > 0) $('s-go').textContent = 'Resume';
+    $('s-done').onclick = () => { S.ec.pause(); keepAwake(false); S.step = 'save'; renderSession(); };
+    $('s-quit').onclick = quitSession;
+    $('s-swap').onclick = () => {
+      const p = $('s-pick'); p.hidden = !p.hidden; if (p.hidden) return;
+      const w = T.week || weekNo();
+      const opts = [...WEEKS[w - 1].ex.map((e, i) => ({kind: 'main', i, e})), ...WEEKS[w - 1].ar.map((e, i) => ({kind: 'arch', i, e}))];
+      p.innerHTML = `<div class="choose">${opts.map((o, k) => `<button data-k="${k}" aria-pressed="${o.e[0] === T.title}">${esc(o.e[0])}${o.kind === 'arch' ? '<span class="tag arch">Architecture</span>' : ''}<br><small class="mut">${o.e[2]} min</small></button>`).join('')}</div>`;
+      p.querySelectorAll('button').forEach(x => x.onclick = () => { const o = opts[+x.dataset.k]; S.task = {kind: o.kind, week: w, title: o.e[0], how: o.e[1], min: o.e[2]}; renderSession(); });
+    };
+    upd(); sTick = setInterval(upd, 250);
+  } else {
+    const mins = Math.max(1, Math.round((S.wc.secs + S.ec.secs) / 60));
+    b.innerHTML = `<div class="sbox"><h2>Save your work</h2><p class="mut">${esc(T.title)}. ${mins} minute${mins === 1 ? '' : 's'} of drawing.</p>
+      <div class="row"><button class="btn pri" id="s-scan"><svg><use href="#i-cam"/></svg>Scan my drawing</button></div>
+      <div id="s-shots"></div>
+      <label class="tog mt"><input type="checkbox" id="s-life" ${S.life ? 'checked' : ''}> I drew this from life</label>
+      ${T.kind === 'arch' ? `<label class="tog"><input type="checkbox" id="s-bldg" ${S.bldg ? 'checked' : ''}> It was a real building</label>` : ''}
+      <div class="row"><button class="btn dark" id="s-finish">Finish session</button><button class="btn" id="s-back">Back to the timer</button></div></div>`;
+    $('s-shots').innerHTML = S.scans.map(r => `<img class="shot" src="${r.thumb}" alt="Your scan">`).join('');
+    $('s-life').onchange = e => S.life = e.target.checked;
+    if ($('s-bldg')) $('s-bldg').onchange = e => S.bldg = e.target.checked;
+    $('s-scan').onclick = () => pickScan({kind: T.kind, title: T.title, week: T.week, after: r => { S.scans.push(r); renderSession(); }});
+    $('s-back').onclick = () => { S.step = 'ex'; renderSession(); };
+    $('s-finish').onclick = () => {
+      const T2 = S.task;
+      logSession({kind: T2.kind, title: T2.title, week: T2.week || weekNo(), min: mins, life: S.life, bldg: S.bldg, scans: S.scans.map(r => r.id)});
+      const s = streak(); S = null; keepAwake(false);
+      toast(s > 1 ? `Session saved. ${s} day streak!` : 'Session saved. Your streak has started!');
+      show('home');
+    };
+  }
+}
+function quitSession() {
+  const used = S && (S.wc.secs + S.ec.secs) > 30;
+  const go = () => { clearInterval(sTick); S = null; keepAwake(false); show('home'); };
+  if (used) ask('Leave this session?', 'The time so far won\'t be saved.', go, 'Leave'); else go();
+}
+
+/* ---------- STAGE (gesture timer, warm-up drills) ---------- */
+let ST = null, stTick = null;
+function runStage(cfg) {
+  // cfg: {items:[{secs, render()}], label, done(completedCount, secs)}
+  ST = {...cfg, i: 0, clock: new Clock(), total: new Clock(), completed: 0, paused: false};
+  show('stage'); keepAwake(true); stageItem(); ST.total.start();
+  stTick = setInterval(stageUpd, 200);
+}
+function stageItem() {
+  const it = ST.items[ST.i]; ST.clock = new Clock(); ST.clock.start(); ST.warned = false;
+  $('st-body').innerHTML = it.render();
+  $('st-count').textContent = `${ST.i + 1} of ${ST.items.length}`;
+  $('st-pause').textContent = 'Pause'; ST.paused = false;
+  stageUpd();
+}
+function stageUpd() {
+  if (!ST) return;
+  const it = ST.items[ST.i], left = it.secs - ST.clock.secs;
+  $('st-time').textContent = mmss(left);
+  $('st-prog').style.width = Math.min(100, ST.clock.secs / it.secs * 100) + '%';
+  if (left <= 5.2 && left > 0 && !ST.warned && it.secs >= 30) { ST.warned = true; beep(520, 90); }
+  if (left <= 0) stageNext(true);
+}
+function stageNext(auto) {
+  if (!ST) return;
+  ST.completed++;
+  if (auto) beep(880);
+  if (ST.i + 1 >= ST.items.length) return endStage(true);
+  ST.i++; stageItem();
+}
+function stopStage() { clearInterval(stTick); keepAwake(false); if (ST && ST.urls) ST.urls.forEach(u => URL.revokeObjectURL(u)); ST = null; }
+function endStage(finished) {
+  if (!ST) return;
+  const c = ST, secs = c.total.secs; c.total.pause();
+  clearInterval(stTick);
+  const done = c.done; const n = finished ? c.items.length : c.completed;
+  if (done) done(n, secs);
+  stopStage(); show(c.back || 'tools');
+}
+$('st-quit').onclick = () => endStage(false);
+$('st-next').onclick = () => stageNext(false);
+$('st-pause').onclick = () => {
+  if (!ST) return;
+  if (ST.paused) { ST.clock.start(); ST.total.start(); ST.paused = false; $('st-pause').textContent = 'Pause'; }
+  else { ST.clock.pause(); ST.total.pause(); ST.paused = true; $('st-pause').textContent = 'Resume'; }
+};
+document.addEventListener('keydown', e => {
+  if (view !== 'stage' || !ST) return;
+  if (e.key === ' ') { e.preventDefault(); $('st-pause').click(); }
+  if (e.key === 'ArrowRight') stageNext(false);
+  if (e.key === 'Escape') endStage(false);
+});
+
+/* ---------- TOOLS ---------- */
+let myPhotos = [];
+function renderTools() {
+  seg('g-dur', P.set.gdur, v => { P.set.gdur = +v; save(true); });
+  seg('g-cnt', P.set.gcnt, v => { P.set.gcnt = +v; save(true); });
+  seg('g-src', P.set.gsrc, v => { P.set.gsrc = v; save(true); $('g-mine').hidden = v !== 'mine'; });
+  seg('w-min', P.set.wmin, v => { P.set.wmin = +v; save(true); });
+  seg('f-min', P.set.fmin, v => { P.set.fmin = +v; save(true); });
+  $('g-mine').hidden = P.set.gsrc !== 'mine';
+  $('g-filecount').textContent = myPhotos.length ? `${myPhotos.length} photos ready` : '';
+}
+$('g-files').onchange = e => { myPhotos = [...e.target.files].filter(f => f.type.startsWith('image/')); $('g-filecount').textContent = `${myPhotos.length} photos ready`; };
+$('g-go').onclick = () => {
+  const n = P.set.gcnt, secs = P.set.gdur; let items, urls = [];
+  if (P.set.gsrc === 'mine') {
+    if (!myPhotos.length) return toast('Pick some reference photos first');
+    const pool = [...myPhotos].sort(() => Math.random() - .5);
+    items = Array.from({length: n}, (_, i) => { const u = URL.createObjectURL(pool[i % pool.length]); urls.push(u); return {secs, render: () => `<img src="${u}" alt="Reference pose">`}; });
+  } else {
+    items = Array.from({length: n}, () => { const p = Poses.makePose(); return {secs, render: () => p.svg}; });
+  }
+  runStage({items, label: 'Pose', urls, done: (k, t) => {
+    if (k < 1) return;
+    P.gestures += k;
+    if (t >= 60) logSession({kind: 'gesture', title: `Gesture drawing: ${k} poses`, min: t / 60, life: P.set.gsrc === 'mine'});
+    else { save(); checkBadges(); }
+    toast(`${k} gestures done`);
+  }});
+};
+$('w-go').onclick = () => {
+  const total = P.set.wmin * 60, per = total <= 120 ? 30 : 60, n = Math.round(total / per);
+  const pool = [...WARMUPS].sort(() => Math.random() - .5);
+  const items = Array.from({length: n}, (_, i) => { const w = pool[i % pool.length]; return {secs: per, render: () => `<div class="drill"><h2>${esc(w[0])}</h2><p>${esc(w[1])}</p></div>`}; });
+  runStage({items, label: 'Drill', done: (k, t) => { if (t > 30) { logSession({kind: 'warmup', title: 'Warm-up drills', min: t / 60}); toast('Warm-up done. Now pick an exercise!'); } }});
+};
+$('f-go').onclick = () => startSession({kind: 'free', title: 'Free practice', how: 'Draw anything you like: something you love, a study, or a page from your sketchbook. It all counts.', min: P.set.fmin});
+
+/* ---------- SCANS + GALLERY ---------- */
+let scanCtx = null;
+function pickScan(ctx) { scanCtx = ctx; const f = $('sc-file'); f.value = ''; f.click(); }
+$('sc-file').onchange = async e => {
+  const file = e.target.files && e.target.files[0]; if (!file) return;
+  const ctx = scanCtx || {kind: 'free'}; scanCtx = null;
+  let r;
+  try { r = await Scanner.open(file, ctx.title || ''); } catch (err) { return toast(err.message || 'Could not open that picture'); }
+  if (!r) return;
+  const rec = {id: 's' + Date.now().toString(36) + Math.random().toString(36).slice(2, 6), ts: Date.now(), d: today(),
+    title: r.title || ctx.title || 'Drawing', kind: ctx.kind || 'free', week: ctx.week || weekNo(), blob: r.blob, thumb: r.thumb, w: r.w, h: r.h, driveId: null};
+  try { await DB.put(rec); } catch (err) { return toast('Could not save the scan on this device'); }
+  scanCount++; checkBadges();
+  toast('Scan saved');
+  if (ctx.after) ctx.after(rec);
+  if (view === 'gallery') renderGallery(); if (view === 'home') renderHome();
+  if (P.set.autoUp && Drive.clientId()) uploadScan(rec, false);
+};
+const fileName = r => `${r.d} W${pad(r.week || 1)} ${(r.title || 'Drawing').replace(/[\\/:*?"<>|]/g, '').slice(0, 60)}.jpg`;
+async function uploadScan(rec, interactive) {
+  try {
+    if (!Drive.token()) { if (!interactive) return false; await Drive.connect(); }
+    const f = await Drive.uploadImage(rec.blob, fileName(rec), `Sketch Quest. Week ${rec.week}. ${rec.kind}.`);
+    rec.driveId = f.id; await DB.put(rec);
+    if (view === 'gallery') renderGallery();
+    toast('Saved to Google Drive'); return true;
+  } catch (e) {
+    if (interactive || !e.auth) toast(e.message || 'Upload failed');
+    return false;
+  }
+}
+let cmpMode = false, cmpSel = [];
+async function renderGallery() {
+  let all = [];
+  try { all = await DB.all(); } catch (e) {}
+  scanCount = all.length;
+  const pend = all.filter(r => !r.driveId).length;
+  $('ga-info').textContent = all.length ? `${all.length} drawing${all.length === 1 ? '' : 's'}` + (Drive.clientId() ? (pend ? `. ${pend} not on Google Drive yet.` : '. All on Google Drive.') : '. Connect Google Drive in Settings to back them up.') : '';
+  $('ga-compare').textContent = cmpMode ? 'Done comparing' : 'Compare two';
+  $('ga-compare').hidden = all.length < 2;
+  if (!all.length) { $('ga-grid').innerHTML = `<div class="empty">No drawings yet. Finish a session and scan your page, or tap "Scan a drawing".</div>`; $('ga-cmp').hidden = true; return; }
+  $('ga-grid').innerHTML = all.map(r => `<button class="gi" data-id="${esc(r.id)}" aria-pressed="${cmpSel.includes(r.id)}"><img src="${r.thumb}" alt="" loading="lazy">
+    <span>${esc(r.title)}<small>${nice(r.d)}</small></span>
+    ${Drive.clientId() ? `<i class="cl ${r.driveId ? '' : 'pend'}" title="${r.driveId ? 'On Google Drive' : 'Not uploaded yet'}"><svg><use href="#${r.driveId ? 'i-check' : 'i-cloud'}"/></svg></i>` : ''}</button>`).join('');
+  $('ga-grid').querySelectorAll('.gi').forEach(b => b.onclick = () => {
+    if (!cmpMode) return openViewer(b.dataset.id);
+    const id = b.dataset.id;
+    cmpSel = cmpSel.includes(id) ? cmpSel.filter(x => x !== id) : [...cmpSel, id].slice(-2);
+    renderGallery();
+  });
+  // compare view
+  const cmp = $('ga-cmp');
+  if (cmpMode && cmpSel.length < 2 && !cmpSel.length) cmpSel = [all[all.length - 1].id, all[0].id];
+  if (cmpMode && cmpSel.length === 2) {
+    const [a, b] = cmpSel.map(id => all.find(r => r.id === id)).filter(Boolean).sort((x, y) => x.ts - y.ts);
+    if (a && b) {
+      cmp.hidden = false;
+      const ua = URL.createObjectURL(a.blob), ub = URL.createObjectURL(b.blob);
+      const gap = daysBetween(a.d, b.d);
+      cmp.innerHTML = `<figure><img src="${ua}" alt=""><figcaption>${esc(a.title)}, ${nice(a.d)}</figcaption></figure><figure><img src="${ub}" alt=""><figcaption>${esc(b.title)}, ${nice(b.d)}${gap > 0 ? `. ${gap} days later` : ''}</figcaption></figure>`;
+    }
+  } else cmp.hidden = true;
+  if (cmpMode && cmpSel.length < 2) { cmp.hidden = false; cmp.innerHTML = '<p class="mut">Tap two drawings to compare them.</p>'; }
+}
+$('ga-compare').onclick = () => { cmpMode = !cmpMode; cmpSel = []; renderGallery(); };
+$('ga-scan').onclick = () => pickScan({kind: 'free', title: ''});
+let vwRec = null, vwUrl = null;
+async function openViewer(id) {
+  const r = await DB.get(id); if (!r) return;
+  vwRec = r; if (vwUrl) URL.revokeObjectURL(vwUrl); vwUrl = URL.createObjectURL(r.blob);
+  $('vw-img').src = vwUrl; $('vw-title').textContent = r.title;
+  $('vw-meta').textContent = `${nice(r.d)}. Week ${r.week}. ${r.w} by ${r.h} pixels.` + (r.driveId ? ' On Google Drive.' : '');
+  $('vw-up').hidden = !Drive.clientId() || !!r.driveId;
+  $('viewer').hidden = false;
+}
+$('vw-close').onclick = () => { $('viewer').hidden = true; if (vwUrl) URL.revokeObjectURL(vwUrl); vwUrl = null; };
+$('vw-dl').onclick = () => { const a = document.createElement('a'); a.href = vwUrl; a.download = fileName(vwRec); a.click(); };
+$('vw-up').onclick = async () => { $('vw-up').disabled = true; const ok = await uploadScan(vwRec, true); $('vw-up').disabled = false; if (ok) $('vw-up').hidden = true; };
+$('vw-del').onclick = () => ask('Delete this drawing?', vwRec.driveId ? 'It is removed from this device. The copy on Google Drive stays.' : 'It is removed from this device and can\'t be brought back.', async () => {
+  await DB.del(vwRec.id); scanCount = Math.max(0, scanCount - 1); $('vw-close').click(); renderGallery(); toast('Deleted');
+}, 'Delete');
+
+/* ---------- JOURNEY ---------- */
+let jSel = null;
+function renderJourney() {
+  const now = weekNo(); if (!jSel) jSel = now;
+  const G = gradeOf(now);
+  $('j-now').textContent = `Week ${now} of 36`;
+  $('j-nowsub').textContent = `${G.name}: ${G.sub}. Started ${nice(P.start)}.`;
+  $('j-weeks').innerHTML = WEEKS.map((W, i) => {
+    const w = i + 1, g = gradeOf(w), both = P.ms['w' + w + 'm'] && P.ms['w' + w + 'a'];
+    return `<button class="wk ${w < now ? 'past' : ''} ${w === now ? 'now' : ''} ${w === jSel ? 'sel' : ''}" style="background:${g.color}" data-w="${w}" aria-label="Week ${w}: ${esc(W.t)}" title="Week ${w}: ${esc(W.t)}">${both ? '<i class="dot"></i>' : ''}</button>`;
+  }).join('');
+  $('j-weeks').querySelectorAll('.wk').forEach(b => b.onclick = () => { jSel = +b.dataset.w; renderJourney(); });
+  $('j-phases').innerHTML = GRADES.map(g => `<span style="background:${g.color}">${g.name}: ${g.sub}</span>`).join('');
+  const w = jSel, W = WEEKS[w - 1], g = gradeOf(w);
+  const exHtml = (list, kind) => list.map((e, i) => `<div class="ex"><b>${esc(e[0])}${kind === 'arch' ? '<span class="tag arch">Architecture</span>' : ''}</b><p>${esc(e[1])}</p><button class="btn" data-k="${kind}" data-i="${i}">Do this now, ${e[2]} min</button></div>`).join('');
+  const msRow = (k, text) => `<div class="ms"><span>${esc(text)}</span><button class="tick" data-ms="${k}" aria-pressed="${!!P.ms[k]}">${P.ms[k] ? 'Done' : 'Mark done'}</button></div>`;
+  $('j-detail').innerHTML = `<div class="wkhead"><div><p class="mut">${g.name}${w === now ? '. This week' : ''}</p><h2>Week ${w}: ${esc(W.t)}</h2><p>${esc(W.f)}</p></div></div>
+    <div class="wkcols"><div><h3>Drawing exercises</h3>${exHtml(W.ex, 'main')}</div>
+    <div><h3><svg class="ic"><use href="#i-bldg"/></svg>Architecture track</h3>${exHtml(W.ar, 'arch')}
+    <h3 class="mt">Milestones</h3>${msRow('w' + w + 'm', W.ms)}${msRow('w' + w + 'a', W.ma)}</div></div>`;
+  $('j-detail').querySelectorAll('button[data-k]').forEach(b => b.onclick = () => {
+    const e = (b.dataset.k === 'arch' ? W.ar : W.ex)[+b.dataset.i];
+    startSession({kind: b.dataset.k, week: w, title: e[0], how: e[1], min: e[2]});
+  });
+  $('j-detail').querySelectorAll('.tick').forEach(b => b.onclick = () => {
+    const k = b.dataset.ms; if (P.ms[k]) delete P.ms[k]; else P.ms[k] = today();
+    save(); checkBadges(); renderJourney();
+  });
+}
+
+/* ---------- BADGES ---------- */
+function renderBadges() {
+  checkBadges();
+  const got = BADGES.filter(b => P.badges[b.id]).length;
+  $('b-sub').textContent = `${got} of ${BADGES.length} earned.`;
+  $('b-list').innerHTML = BADGES.map(b => `<div class="bd ${P.badges[b.id] ? 'got' : ''}"><i><svg><use href="#i-badge"/></svg></i><div><b>${esc(b.name)}</b><span>${esc(b.d)}${P.badges[b.id] ? '. ' + nice(P.badges[b.id]) : ''}</span></div></div>`).join('');
+}
+
+/* ---------- STATS ---------- */
+async function renderStats() {
+  await refreshScanCount();
+  const s = stats();
+  const k = (v, l) => `<div class="kpi"><b>${v}</b><span>${l}</span></div>`;
+  $('t-kpis').innerHTML = k(s.streak, 'Current streak') + k(s.best, 'Best streak') + k(s.sessions, 'Sessions') +
+    k((s.minutes / 60).toFixed(s.minutes < 600 ? 1 : 0), 'Hours drawn') + k(s.gestures, 'Gestures') + k(s.scans, 'Scans') + k(s.arch, 'Architecture sessions') + k(P.freezes, 'Streak freezes left');
+  const start = addDays(mondayOf(new Date()), -19 * 7), t = today();
+  let h = '';
+  for (let i = 0; i < 140; i++) {
+    const d = ymd(addDays(start, i)), m = P.days[d] ? P.days[d].m : 0;
+    const c = d > t ? 'fut' : m ? (m < 10 ? 'l1' : m < 25 ? 'l2' : 'l3') : P.frozen.includes(d) ? 'fz' : '';
+    h += `<i class="${c} ${d === t ? 'td' : ''}" title="${nice(d)}${m ? ': ' + m + ' min' : ''}"></i>`;
+  }
+  $('t-heat').innerHTML = h;
+  const L = P.log.slice(0, 20);
+  $('t-log').innerHTML = L.length ? L.map(l => `<div class="lg"><span class="m">${nice(l.d)}</span><span>${esc(l.title)}${l.kind === 'arch' ? '<span class="tag arch">Architecture</span>' : ''}</span><span class="m">${l.min} min</span></div>`).join('') : '<p class="mut">No sessions yet.</p>';
+}
+
+/* ---------- SETTINGS ---------- */
+function progCode() { return 'SQ1:' + btoa(unescape(encodeURIComponent(JSON.stringify(P)))); }
+function renderSettings() {
+  const cid = Drive.clientId();
+  $('dr-nocid').hidden = !!cid; $('dr-hascid').hidden = !cid;
+  if (cid) {
+    const ok = !!Drive.token();
+    $('dr-status').textContent = ok ? 'Connected to Google Drive.' : Drive.wasConnected() ? 'Signed out for now. Tap Connect when you want to upload or sync.' : 'Not connected yet.';
+    $('dr-status').className = 'drs' + (ok ? ' ok' : '');
+    $('dr-connect').textContent = ok ? 'Disconnect' : 'Connect Google Drive';
+    $('dr-auto').checked = !!P.set.autoUp;
+  }
+  $('se-startinfo').textContent = `You're on week ${weekNo()} of 36. Your journey started on ${nice(P.start)}.`;
+  $('se-week').innerHTML = WEEKS.map((W, i) => `<option value="${i + 1}" ${i + 1 === weekNo() ? 'selected' : ''}>Week ${i + 1}: ${esc(W.t)}</option>`).join('');
+  $('se-sound').checked = !!P.set.sound;
+  seg('se-warm', P.set.warm, v => { P.set.warm = +v; save(true); });
+  $('se-exp').value = progCode();
+}
+$('dr-savecid').onclick = () => {
+  const v = $('dr-cid').value.trim();
+  if (!/\.apps\.googleusercontent\.com$/.test(v)) return toast('That doesn\'t look like a Google client ID. It ends in .apps.googleusercontent.com');
+  Drive.setClientId(v); renderSettings(); toast('Saved. Now tap Connect Google Drive.');
+};
+$('dr-clearcid').onclick = () => ask('Change the client ID?', 'You\'ll need to paste a client ID again and reconnect. Scans on this device are kept.', () => { Drive.disconnect(); Drive.setClientId(null); renderSettings(); });
+$('dr-connect').onclick = async () => {
+  if (Drive.token()) { Drive.disconnect(); renderSettings(); return toast('Disconnected from Google Drive'); }
+  try { await Drive.connect(); renderSettings(); toast('Connected to Google Drive'); await cloudPull(true); uploadPending(false); }
+  catch (e) { toast(e.message); renderSettings(); }
+};
+async function uploadPending(interactive) {
+  const all = (await DB.all()).filter(r => !r.driveId);
+  if (!all.length) { if (interactive) toast('Everything is already on Google Drive'); return; }
+  if (!Drive.token()) { if (!interactive) return; try { await Drive.connect(); } catch (e) { return toast(e.message); } }
+  let n = 0; for (const r of all.reverse()) { try { const f = await Drive.uploadImage(r.blob, fileName(r), `Sketch Quest. Week ${r.week}.`); r.driveId = f.id; await DB.put(r); n++; } catch (e) { toast(e.message); break; } }
+  if (n) toast(`Uploaded ${n} scan${n === 1 ? '' : 's'} to Google Drive`);
+  if (view === 'gallery') renderGallery();
+}
+$('dr-upall').onclick = () => uploadPending(true);
+$('dr-sync').onclick = async () => {
+  if (!Drive.token()) { try { await Drive.connect(); } catch (e) { return toast(e.message); } }
+  await cloudPull(true); renderSettings();
+};
+$('dr-auto').onchange = e => { P.set.autoUp = e.target.checked; save(true); };
+$('se-sound').onchange = e => { P.set.sound = e.target.checked; save(true); if (P.set.sound) beep(); };
+$('se-setweek').onclick = () => {
+  const w = +$('se-week').value;
+  P.start = ymd(addDays(mondayOf(new Date()), -(w - 1) * 7)); save(); jSel = null;
+  toast(`You're now on week ${w}`); renderSettings();
+};
+$('se-copy').onclick = async () => { try { await navigator.clipboard.writeText($('se-exp').value); toast('Progress code copied'); } catch (e) { $('se-exp').select(); toast('Select the code and copy it'); } };
+$('se-impgo').onclick = () => {
+  const v = $('se-imp').value.trim(); let d = null;
+  try { d = JSON.parse(decodeURIComponent(escape(atob(v.replace(/^SQ1:/, ''))))); if (!d || typeof d !== 'object' || !d.days) throw 0; } catch (e) { return toast('That code doesn\'t look right'); }
+  ask('Load this progress?', 'It replaces the streaks, sessions and badges on this device.', () => { P = norm(d); save(); $('se-imp').value = ''; renderSettings(); toast('Progress loaded'); });
+};
+$('se-reset').onclick = () => ask('Reset all progress?', 'This clears streaks, sessions, milestones and badges on this device. Copy your progress code first if you might want it back.', () => { const s = P.set; P = fresh(); P.set = s; save(); renderSettings(); toast('Progress reset'); }, 'Reset');
+$('se-wipe').onclick = () => ask('Delete all scans on this device?', 'Copies already on Google Drive stay there.', async () => { await DB.clear(); scanCount = 0; toast('Scans deleted'); }, 'Delete');
+
+/* ---------- progress sync through Google Drive ---------- */
+let cloudT = null;
+function cloudSoon() {
+  if (!Drive.clientId() || !Drive.token()) return;
+  clearTimeout(cloudT); cloudT = setTimeout(() => Drive.saveProgress(P).catch(() => {}), 4000);
+}
+async function cloudPull(verbose) {
+  if (!Drive.token()) return;
+  try {
+    const r = await Drive.loadProgress();
+    if (r && r.days && (r.t || 0) > (P.t || 0) + 1000) {
+      const lv = x => `${Object.keys(x.days || {}).length} drawing days, best streak ${x.best || 0}`;
+      ask('Use your progress from Google Drive?', `Drive: ${lv(r)}. This device: ${lv(P)}. Drive's copy is newer.`, () => { P = norm(r); save(true); show(view); toast('Progress loaded from Google Drive'); }, 'Use Drive');
+    } else { await Drive.saveProgress(P); if (verbose) toast('Progress synced'); }
+  } catch (e) { if (verbose) toast(e.message); }
+}
+document.addEventListener('visibilitychange', () => { if (!document.hidden) { if (Drive.token()) cloudPull(false); if (view === 'home') renderHome(); } });
+
+/* ---------- start ---------- */
+document.querySelectorAll('.nav a').forEach(a => a.addEventListener('click', e => { e.preventDefault(); show(a.dataset.v); }));
+applyFreezes();
+refreshScanCount().then(() => {
+  const v = location.hash.slice(1);
+  show(MAIN.includes(v) ? v : 'home');
+  if (Drive.token()) cloudPull(false);
+});
+if ('serviceWorker' in navigator && location.protocol === 'https:') navigator.serviceWorker.register('sw.js').catch(() => {});
