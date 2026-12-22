@@ -180,6 +180,8 @@ textarea{min-height:80px;font-size:13px!important;font-family:ui-monospace,monos
 .cmp img{width:100%;display:block;background:#fff}
 .cmp figcaption{padding:8px 12px;font-weight:800}
 .empty{border:2px dashed var(--line);border-radius:20px;padding:30px;text-align:center;color:var(--mut);margin-top:16px}
+.grid>.empty{grid-column:1/-1;margin-top:0}
+.empty p+p,.empty .btn{margin-top:12px}
 
 /* badges */
 .badges{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(100%,230px),1fr));gap:12px;margin-top:18px}
