@@ -333,3 +333,31 @@ textarea{min-height:80px;font-size:13px!important;font-family:ui-monospace,monos
 .crumbs{display:flex;flex-wrap:wrap;align-items:center;gap:0 8px;margin-top:10px;font-weight:800}
 .crumbs .link{margin:0;font-size:16px}
 @media(max-width:560px){.dirs{display:flex;overflow-x:auto;scrollbar-width:none;margin-right:-16px;padding-right:16px}.fd{flex:none;width:200px}}
+
+/* presets */
+.phead{display:flex;flex-wrap:wrap;align-items:baseline;gap:0 12px;margin-top:20px}
+.phead h3{margin:0}
+.phead .link{margin:0 0 0 auto}
+.presets{display:grid;grid-template-columns:repeat(auto-fill,minmax(210px,1fr));gap:10px}
+.ps{position:relative;border:1px solid var(--line);border-radius:14px;background:var(--p1);overflow:hidden}
+.ps.mine{background:var(--acc2);border-color:#ffc9b9}
+.ps .go{display:flex;flex-direction:column;align-items:flex-start;text-align:left;width:100%;height:100%;min-height:88px;padding:12px 14px;font-size:14px}
+.ps .go:hover{background:#0000000a}
+.ps .go:disabled{opacity:.5;cursor:default}
+.ps .go b{font-size:16px;line-height:1.25;overflow-wrap:anywhere}
+.ps.mine .go b{padding-right:34px}
+.ps .go span{color:var(--mut);overflow-wrap:anywhere}
+.ps .go small{margin-top:auto;padding-top:4px;font-size:14px;font-weight:800}
+.ps .ed{position:absolute;top:2px;right:2px;width:44px;height:44px;display:grid;place-items:center;color:var(--mut)}
+.ps .ed svg{width:18px;height:18px}
+.pstep{display:grid;grid-template-columns:1fr 1fr auto;gap:8px;margin-top:8px}
+.pstep select{font:inherit;padding:8px 10px;border:1px solid var(--line);border-radius:12px;background:#fff;min-height:44px;width:100%}
+.links{display:flex;flex-wrap:wrap;gap:0 20px}
+@media(max-width:560px){.presets{display:flex;overflow-x:auto;scrollbar-width:none;margin-right:-16px;padding-right:16px}.ps{flex:none;width:190px}.phead .mut{display:none}}
+
+/* test mode: a bar that stays on top of every page */
+.testbar{position:sticky;top:0;z-index:31;height:calc(48px + env(safe-area-inset-top));padding:env(safe-area-inset-top) max(5vw,16px) 0;display:flex;align-items:center;justify-content:space-between;gap:10px;background:var(--gold);color:var(--ink);font-size:15px}
+.testbar .btn{min-height:44px;background:none;border:0;text-decoration:underline;padding:0 8px}
+.test .nav{top:calc(48px + env(safe-area-inset-top))}
+.test #v-stage.on,.test .sheet,.test .scanner,.test .viewer{top:calc(48px + env(safe-area-inset-top))}
+.test .nav,.test .stagebar,.test .shbar,.test .scbar{padding-top:10px}

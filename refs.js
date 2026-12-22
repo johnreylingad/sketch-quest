@@ -3,8 +3,8 @@
 const Refs = (() => {
   const $ = id => document.getElementById(id);
   const K = {folder: 'sq.ref.folder', key: 'sq.ref.key', dev: 'sq.ref.dev', busy: 'sq.ref.busy'};
-  const get = k => { try { return localStorage.getItem(k) || ''; } catch (e) { return ''; } };
-  const set = (k, v) => { try { v ? localStorage.setItem(k, v) : localStorage.removeItem(k); } catch (e) {} };
+  const get = k => { try { return TEST.ls.getItem(k) || ''; } catch (e) { return ''; } };
+  const set = (k, v) => { try { v ? TEST.ls.setItem(k, v) : TEST.ls.removeItem(k); } catch (e) {} };
   const API = 'https://www.googleapis.com/drive/v3/files';
   const DATA = 'sketch-quest-references.json', VECS = 'sketch-quest-reference-vectors.json';
   const dev = () => { let d = get(K.dev); if (!d) { d = Math.random().toString(36).slice(2, 10); set(K.dev, d); } return d; };
@@ -18,12 +18,14 @@ const Refs = (() => {
       r.onsuccess = () => res(r.result); r.onerror = () => { p = null; rej(r.error); };
     }));
     const tx = async (store, mode, fn) => { const d = await open(); return new Promise((res, rej) => { const t = d.transaction(store, mode), o = fn(t.objectStore(store)); t.oncomplete = () => res(o && o.result); t.onerror = t.onabort = () => rej(t.error); }); };
-    return {
-      put: (s, v) => tx(s, 'readwrite', o => { for (const x of [].concat(v)) o.put(x); }),
-      get: (s, id) => tx(s, 'readonly', o => o.get(id)),
-      del: (s, id) => tx(s, 'readwrite', o => o.delete(id)),
-      all: s => tx(s, 'readonly', o => o.getAll())
-    };
+    const by = {};
+    for (const s of ['recs', 'vecs', 'thumbs', 'tags', 'kv']) by[s] = TEST.layer({
+      put: v => tx(s, 'readwrite', o => { for (const x of [].concat(v)) o.put(x); }),
+      get: id => tx(s, 'readonly', o => o.get(id)),
+      del: id => tx(s, 'readwrite', o => o.delete(id)),
+      all: () => tx(s, 'readonly', o => o.getAll())
+    });
+    return {put: (s, v) => by[s].put(v), get: (s, id) => by[s].get(id), del: (s, id) => by[s].del(id), all: s => by[s].all()};
   })();
 
   /* Pictures added in the app: {id, name, ts, blob, dir, move, driveId, src}. `move` means its
@@ -37,7 +39,7 @@ const Refs = (() => {
       r.onsuccess = () => res(r.result); r.onerror = () => { p = null; rej(r.error); };
     }));
     const tx = async (mode, fn) => { const d = await open(); return new Promise((res, rej) => { const t = d.transaction('ups', mode), o = fn(t.objectStore('ups')); t.oncomplete = () => res(o.result); t.onerror = t.onabort = () => rej(t.error); }); };
-    return {put: v => tx('readwrite', o => o.put(v)), get: id => tx('readonly', o => o.get(id)), del: id => tx('readwrite', o => o.delete(id)), all: () => tx('readonly', o => o.getAll())};
+    return TEST.layer({put: v => tx('readwrite', o => o.put(v)), get: id => tx('readonly', o => o.get(id)), del: id => tx('readwrite', o => o.delete(id)), all: () => tx('readonly', o => o.getAll())});
   })();
   const ups = new Map();
   const keep = ({blob, ...u}) => ups.set(u.id, u);
@@ -46,6 +48,9 @@ const Refs = (() => {
      f: favorite, ft: its time, c: {device: times drawn}, l: last drawn}. Counts are kept per device
      so that two devices drawing the same picture add up instead of overwriting each other. */
   const recs = new Map(), vecs = new Map(), tags = new Map(), thumbUrl = new Map();
+  /* Drawn counts from before `resetAt` no longer count, on any device. */
+  let resetAt = 0;
+  const presets = new Map(); // your own: {id, name, steps: [[pictures, seconds]], f: filters or null, t: time of last edit, del}
   let files = [], shared = [], ready = null, listed = false, loadErr = '';
   function combine() { // files: everything in the library, newest first
     const onDrive = new Set([...ups.values()].map(u => u.driveId));
@@ -67,6 +72,8 @@ const Refs = (() => {
         for (const v of await db.all('vecs')) if (v.m === REF_MODEL) vecs.set(v.id, v.v);
         for (const t of await db.all('tags')) tags.set(t.id, t);
         const f = await db.get('kv', 'files'); if (f && f.folder === get(K.folder)) shared = f.v;
+        resetAt = ((await db.get('kv', 'reset')) || {}).v || 0;
+        for (const p of ((await db.get('kv', 'presets')) || {}).v || []) presets.set(p.id, p);
         (await upDb.all()).forEach(keep);
       } catch (e) { loadErr = 'This browser is blocking storage, so tags and counts can\'t be saved here.'; }
       combine();
@@ -82,6 +89,22 @@ const Refs = (() => {
   function setReviewed(ids) { const now = Date.now(); for (const id of ids) { const r = rec(id); r.r = 1; r.t = now; } saveRecs(ids); }
   function setFav(id, on) { const r = rec(id); r.f = on ? 1 : 0; r.ft = Date.now(); saveRecs([id]); }
   function markDrawn(id) { const r = rec(id), d = dev(); r.c[d] = (r.c[d] || 0) + 1; r.l = Date.now(); saveRecs([id]); }
+
+  /* A picture's record with the counts from before the reset at time `at` taken out. How often it was drawn after
+     that isn't known, so a picture drawn since then, on a device that hadn't heard of the reset, counts once. */
+  const afterReset = (r, at) => ({...r, c: r.l > at ? {since: 1} : {}, l: r.l > at ? r.l : 0});
+  function applyReset(at) {
+    resetAt = at; const ch = [];
+    for (const [id, r] of recs) if (r.l || Object.keys(r.c).length) { const x = afterReset(r, at); recs.set(id, x); ch.push(x); }
+    return Promise.all([db.put('kv', {id: 'reset', v: at}), db.put('recs', ch)]);
+  }
+  async function resetCounts() {
+    await init(); const n = [...recs.keys()].filter(drawn).length;
+    if (!n) return toast('No drawn counts to reset');
+    ask('Reset drawn counts?', `${n} picture${n === 1 ? ' goes' : 's go'} back to "Never drawn", here and on your other devices that sync through Google Drive. Pictures, folders, tags, favorites and presets stay. Your streak and stats don't change.`, () => {
+      applyReset(Date.now()).catch(() => {}); syncSoon(); draw(); toast('Drawn counts reset');
+    }, 'Reset');
+  }
 
   /* ---------- the shared Drive folder ---------- */
   const configured = () => !!(get(K.folder) && get(K.key));
@@ -317,7 +340,7 @@ const Refs = (() => {
     return {id, g: Array.isArray(r.g) ? r.g.filter(x => typeof x === 'string') : [], r: r.r ? 1 : 0, t: n(r.t), f: r.f ? 1 : 0, ft: n(r.ft), c, l: n(r.l)};
   }
   const stable = o => JSON.stringify(o, (k, v) => v && typeof v === 'object' && !Array.isArray(v) ? Object.fromEntries(Object.entries(v).sort(([a], [b]) => a < b ? -1 : 1)) : v);
-  const snapshot = () => ({v: 1, recs: Object.fromEntries([...recs.values()].filter(r => r.t || r.ft || r.l).map(({id, ...r}) => [id, r])), tags: [...tags.values()].filter(t => t.t)});
+  const snapshot = () => ({v: 1, reset: resetAt, presets: [...presets.values()], recs: Object.fromEntries([...recs.values()].filter(r => r.t || r.ft || r.l).map(({id, ...r}) => [id, r])), tags: [...tags.values()].filter(t => t.t)});
   function syncSoon() { if (!Drive.token()) return; clearTimeout(syncT); syncT = setTimeout(sync, 5000); }
   async function sync() {
     await init();
@@ -326,14 +349,18 @@ const Refs = (() => {
     try {
       const far = await Drive.loadJson(DATA);
       if (far && far.recs) {
-        const ch = [];
-        for (const id in far.recs) { const b = clean(id, far.recs[id]); if (!b) continue; const a = recs.get(id) || blank(id), m = mergeRec(a, b); if (stable(m) !== stable(a)) { recs.set(id, m); ch.push(m); } }
+        const ch = [], farReset = Number.isFinite(far.reset) ? far.reset : 0;
+        if (farReset > resetAt) await applyReset(farReset);
+        for (const id in far.recs) { let b = clean(id, far.recs[id]); if (!b) continue; if (farReset < resetAt) b = afterReset(b, resetAt); const a = recs.get(id) || blank(id), m = mergeRec(a, b); if (stable(m) !== stable(a)) { recs.set(id, m); ch.push(m); } }
         if (ch.length) await db.put('recs', ch);
         for (const t of Array.isArray(far.tags) ? far.tags : []) {
           if (!t || typeof t.id !== 'string' || typeof t.name !== 'string') continue;
           const a = tags.get(t.id); if (!a || t.t > a.t) { const x = {id: t.id, name: t.name, group: REF_GROUPS.includes(t.group) ? t.group : 'My tags', t: +t.t || 1, del: t.del ? 1 : 0}; if (Array.isArray(t.v)) x.v = t.v.filter(s => typeof s === 'string'); tags.set(t.id, x); await db.put('tags', x); }
         }
       }
+      let newer = false;
+      for (const x of far && Array.isArray(far.presets) ? far.presets : []) { const p = cleanPreset(x), a = p && presets.get(p.id); if (p && (!a || p.t > a.t)) { presets.set(p.id, p); newer = true; } }
+      if (newer) await db.put('kv', {id: 'presets', v: [...presets.values()]});
       const mine = snapshot();
       if (stable(mine) !== stable(far) && (far || Object.keys(mine.recs).length || mine.tags.length)) await Drive.saveJson(DATA, mine);
       // the picture vectors are bigger and never change, so they have their own file
@@ -441,7 +468,7 @@ const Refs = (() => {
     paint($('sh-b').querySelector('.big1 img'), f, 1200, ok => { if (!ok) toast('This picture couldn\'t be loaded'); });
     const fav = () => { const on = !!rec(id).f; $('rv-fav').textContent = on ? 'Remove favorite' : 'Add to favorites'; $('rv-fav').setAttribute('aria-pressed', on); }; fav();
     $('rv-fav').onclick = () => { setFav(id, !rec(id).f); fav(); };
-    $('rv-draw').onclick = () => setup([id]);
+    $('rv-draw').onclick = () => setup([id], false);
     tagEditor($('rv-tags'), [id]);
     $('rv-prev').onclick = () => prev && openRef(prev.id); $('rv-next').onclick = () => next && openRef(next.id);
     if ($('rv-del')) $('rv-del').onclick = () => removeUps([id], () => next ? openRef(next.id) : closeSheet());
@@ -453,6 +480,70 @@ const Refs = (() => {
     short: {name: 'Short', secs: [300, 600, 900], cnt: [1, 2, 3, 5], how: 'Get the big shapes and proportions right.'},
     long: {name: 'Long', secs: [1800, 2700, 3600], cnt: [1, 2, 3], how: 'Take your time with light, shadow and detail.'}};
   const long = s => s < 60 ? s + 's' : s / 60 + ' min';
+  /* ---------- presets: whole sessions that start with one tap ---------- */
+  const PRESETS = [['quick', 'Quick gestures', [[10, 30]]], ['warm', 'Figure warm-up', [[10, 60]]], ['class30', 'Half-hour class', [[10, 30], [5, 60], [2, 300], [1, 600]]],
+    ['class60', 'One-hour class', [[10, 30], [5, 60], [2, 300], [1, 600], [1, 1800]]], ['studies', 'Short studies', [[3, 600]]], ['study', 'One long study', [[1, 1800]]]]
+    .map(([id, name, steps]) => ({id, name, steps, f: null}));
+  const STEP_N = [1, 2, 3, 5, 10, 15, 20, 30], STEP_S = [30, 45, 60, 120, 180, 300, 600, 900, 1200, 1800, 2700, 3600];
+  const myPresets = () => [...presets.values()].filter(p => !p.del).sort((a, b) => a.name.localeCompare(b.name));
+  const total = steps => steps.reduce((a, [n, s]) => a + n * s, 0);
+  const mins = s => s < 60 ? s + ' sec' : Math.round(s / 60) + ' min';
+  const stepsTxt = steps => steps.map(([n, s]) => `${n} \u00d7 ${long(s)}`.replace(/ /g, '\u00a0')).join(', ');
+  const filterTxt = f => [f.dir && dirName(f.dir), f.q && `"${f.q}"`, f.only !== 'all' && (SHOW.find(s => s[0] === f.only) || [])[1], ...f.inc.map(t => (tags.get(t) || {}).name), ...f.exc.map(t => tags.has(t) && 'not ' + tags.get(t).name)].filter(Boolean).join(', ');
+  const curFilter = () => dir || q.trim() || only !== 'all' || inc.size || exc.size ? {dir, q: q.trim(), only, inc: [...inc], exc: [...exc]} : null;
+  function cleanPreset(x) { // like clean(): a synced file could be damaged
+    if (!x || typeof x.id !== 'string' || typeof x.name !== 'string' || !Array.isArray(x.steps)) return null;
+    const steps = x.steps.filter(s => Array.isArray(s) && s[0] > 0 && s[0] <= 100 && s[1] > 0 && s[1] <= 36000).map(s => [Math.round(s[0]), Math.round(s[1])]).slice(0, 10), str = a => Array.isArray(a) ? a.filter(s => typeof s === 'string') : [];
+    if (!steps.length) return null;
+    const f = x.f && typeof x.f === 'object' ? {dir: String(x.f.dir || ''), q: String(x.f.q || ''), only: SHOW.some(s => s[0] === x.f.only) ? x.f.only : 'all', inc: str(x.f.inc), exc: str(x.f.exc)} : null;
+    return {id: x.id, name: x.name.slice(0, 40), steps, f, t: Number.isFinite(x.t) ? x.t : 1, del: x.del ? 1 : 0};
+  }
+  function savePreset(p) { p.t = Date.now(); presets.set(p.id, p); db.put('kv', {id: 'presets', v: [...presets.values()]}).catch(() => {}); syncSoon(); }
+  function startPreset(p) {
+    if (p.f) { // the page shows the same pictures when you come back
+      dir = p.f.dir; only = p.f.only; q = $('rf-q').value = p.f.q; shown = 60;
+      inc.clear(); exc.clear(); const live = t => tags.has(t) && !tags.get(t).del; p.f.inc.filter(live).forEach(t => inc.add(t)); p.f.exc.filter(live).forEach(t => exc.add(t));
+    }
+    const ids = filtered().map(f => f.id), need = p.steps.reduce((a, [n]) => a + n, 0);
+    if (!ids.length) { draw(); return toast(p.f ? 'No pictures match this preset\'s filters right now' : 'No pictures match these filters'); }
+    if (ids.length < need) toast(`Only ${ids.length} picture${ids.length === 1 ? ' matches' : 's match'}, so some repeat`);
+    begin(ids, p.steps, p.name);
+  }
+  /* Makes a preset, or changes one of yours. */
+  function editPreset(p, steps0) {
+    const isNew = !p, cur = isNew ? curFilter() : p.f; let steps = (p ? p.steps : steps0 || [[5, 60]]).map(s => [...s]), name = p ? p.name : '', keepF = !!cur;
+    const opts = (l, v, f) => [...new Set([...l, v])].sort((a, b) => a - b).map(x => `<option value="${x}" ${x === v ? 'selected' : ''}>${f(x)}</option>`).join('');
+    const paint4 = () => {
+      sheet(isNew ? 'New preset' : 'Edit preset', `<div class="narrow"><label class="fld">Name <input id="pe-name" maxlength="40" autocomplete="off" placeholder="Like Morning hands"></label>
+        <div class="fld">Steps, in order</div>${steps.map(([n, s], i) => `<div class="pstep" data-i="${i}"><select data-k="0" aria-label="Pictures in step ${i + 1}">${opts(STEP_N, n, x => `${x} picture${x === 1 ? '' : 's'}`)}</select><select data-k="1" aria-label="Time per picture in step ${i + 1}">${opts(STEP_S, s, x => long(x) + (n === 1 ? '' : ' each'))}</select><button class="btn" ${steps.length < 2 ? 'disabled' : ''} aria-label="Remove step ${i + 1}">Remove</button></div>`).join('')}
+        <div class="row"><button class="btn" id="pe-add" ${steps.length > 9 ? 'disabled' : ''}>Add a step</button></div>
+        ${cur ? `<label class="tog mt"><input type="checkbox" id="pe-f" ${keepF ? 'checked' : ''}> <span>Always use these filters: ${esc(filterTxt(cur) || 'deleted tags')}</span></label>` : ''}
+        <p class="mt">${mins(total(steps))} in total.</p>${cur && keepF ? '' : '<p class="small mut">Uses whichever pictures are showing when you start it.</p>'}</div>`,
+        `${isNew ? '' : '<button class="btn" id="pe-del">Delete</button>'}<button class="btn pri" id="pe-save">Save preset</button>`);
+      const i0 = $('pe-name'); i0.value = name; i0.oninput = () => { name = i0.value; };
+      $('sh-b').querySelectorAll('.pstep').forEach(r => { const i = +r.dataset.i;
+        r.querySelectorAll('select').forEach(x => x.onchange = () => { steps[i][+x.dataset.k] = +x.value; paint4(); });
+        r.querySelector('button').onclick = () => { steps.splice(i, 1); paint4(); }; });
+      $('pe-add').onclick = () => { steps.push([1, 300]); paint4(); };
+      if ($('pe-f')) $('pe-f').onchange = e => { keepF = e.target.checked; paint4(); };
+      $('pe-save').onclick = () => {
+        const n = name.trim().replace(/\s+/g, ' '); if (!n) { i0.focus(); return toast('Give the preset a name'); }
+        savePreset({id: p ? p.id : 'p' + Date.now().toString(36) + Math.random().toString(36).slice(2, 6), name: n, steps, f: keepF ? cur : null, del: 0});
+        closeSheet(); toast('Preset saved');
+      };
+      if (p) $('pe-del').onclick = () => ask(`Delete "${p.name}"?`, 'The pictures and their counts stay.', () => { savePreset({...p, del: 1}); closeSheet(); toast('Preset deleted'); }, 'Delete');
+    };
+    paint4();
+  }
+  function drawPresets() {
+    const box = $('rf-presets'), l = [...myPresets(), ...PRESETS], key = JSON.stringify([l, [...tags.values()].map(t => t.name)]);
+    if (box._k === key) return; box._k = key;
+    box.innerHTML = l.map((p, i) => `<div class="ps ${presets.has(p.id) ? 'mine' : ''}"><button class="go" data-i="${i}"><b>${esc(p.name)}</b><span>${stepsTxt(p.steps)}</span>${p.f ? `<span>${esc(filterTxt(p.f))}</span>` : ''}<small>${mins(total(p.steps))}</small></button>${presets.has(p.id) ? `<button class="ed" data-i="${i}" aria-label="Edit ${esc(p.name)}"><svg><use href="#i-pencil"/></svg></button>` : ''}</div>`).join('');
+    box.querySelectorAll('.go').forEach(b => b.onclick = () => startPreset(l[+b.dataset.i]));
+    box.querySelectorAll('.ed').forEach(b => b.onclick = () => editPreset(l[+b.dataset.i]));
+  }
+
+  /* Without `all`, ids are the pictures showing on the page. */
   function setup(ids, all) {
     if (!ids.length) return toast('No pictures match these filters');
     let takeAll = !!all;
@@ -466,27 +557,31 @@ const Refs = (() => {
         <div class="fld">Time per picture<div class="seg" id="su-s">${M.secs.map(x => `<button data-v="${x}">${long(x)}</button>`).join('')}</div></div>
         ${ids.length > 1 ? `<div class="fld">Pictures<div class="seg" id="su-c">${opts.map(x => `<button data-v="${x}">${x}</button>`).join('')}${full ? `<button data-v="all">All ${ids.length}</button>` : ''}</div></div>` : ''}
         <p class="mt">About ${Math.max(1, Math.round(n * s / 60))} minute${Math.round(n * s / 60) > 1 ? 's' : ''} in total.</p>
-        <p class="small mut">A picture counts as drawn when its time is up or you tap Done. Skipped ones don't count.</p></div>`, '<button class="btn pri" id="su-go">Start drawing</button>');
+        <p class="small mut">A picture counts as drawn when its time is up or you tap Done. Skipped ones don't count.</p></div>`, `${all === undefined ? '<button class="btn" id="su-save">Save as preset</button>' : ''}<button class="btn pri" id="su-go">Start drawing</button>`);
+      if ($('su-save')) $('su-save').onclick = () => editPreset(null, [[n, s]]);
       seg('su-m', m, v => { P.set.rmode = v; save(true); paint3(); });
       seg('su-s', s, v => { P.set.rsecs[m] = +v; save(true); paint3(); });
       if (ids.length > 1) seg('su-c', isAll && full ? 'all' : n, v => { takeAll = v === 'all'; if (!takeAll) { P.set.rcnt[m] = +v; save(true); } paint3(); });
-      $('su-go').onclick = () => begin(ids, n, m, s);
+      $('su-go').onclick = () => begin(ids, [[n, s]], `${M.name} references`);
     };
     paint3();
   }
   function shuffle(a) { a = [...a]; for (let i = a.length - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); [a[i], a[j]] = [a[j], a[i]]; } return a; }
-  function begin(ids, n, mode, secs) {
-    const byId = new Map(files.map(f => [f.id, f])), pick = shuffle(ids).slice(0, n).map(id => byId.get(id)).filter(Boolean);
+  /* steps: [[pictures, seconds each], ...]. Each picture is used once before any repeats. */
+  function begin(ids, steps, title) {
+    const byId = new Map(files.map(f => [f.id, f])), secsOf = steps.flatMap(([n, s]) => Array(n).fill(s)); ids = ids.filter(id => byId.has(id)); if (!ids.length) return;
+    const pick = []; while (pick.length < secsOf.length) pick.push(...shuffle(ids).map(id => byId.get(id))); pick.length = secsOf.length;
+    let gestures = 0;
     selecting = false; sel.clear(); closeSheet();
-    const items = pick.map((f, i) => ({secs, hold: secs >= 300, onDone: () => markDrawn(f.id), mount: (el, go) => {
+    const items = pick.map((f, i) => ({secs: secsOf[i], hold: secsOf[i] >= 300, onDone: () => { markDrawn(f.id); if (secsOf[i] <= 120) gestures++; }, mount: (el, go) => {
       el.innerHTML = '<p class="load">Loading picture...</p>'; const img = new Image(); img.alt = 'Reference: ' + f.name;
-      paint(img, f, 1600, ok => { if (!el.contains(el.querySelector('.load')) || !ST || ST.items[ST.i].ref !== f.id) return; if (!ok) { el.innerHTML = '<p class="load">This picture couldn\'t be loaded. Tap Skip.</p>'; return; } el.innerHTML = ''; el.appendChild(img); go(); });
+      paint(img, f, 1600, ok => { if (!el.contains(el.querySelector('.load')) || !ST || ST.items[ST.i] !== items[i]) return; if (!ok) { el.innerHTML = '<p class="load">This picture couldn\'t be loaded. Tap Skip.</p>'; return; } el.innerHTML = ''; el.appendChild(img); go(); });
       const nx = pick[i + 1]; if (nx && nx.link) { const p = new Image(); p.referrerPolicy = 'no-referrer'; p.src = sized(nx, 1600); }
-    }, ref: f.id}));
+    }}));
     runStage({items, countDone: true, back: 'refs', done: (k, t) => {
       if (k < 1) return toast('Nothing counted this time');
-      if (mode === 'gesture') P.gestures += k;
-      logSession({kind: 'ref', title: `${MODES[mode].name} references: ${k} picture${k === 1 ? '' : 's'}`, min: t / 60});
+      if (gestures) { P.gestures += gestures; P.g[DEVICE] = (P.g[DEVICE] || 0) + gestures; }
+      logSession({kind: 'ref', title: `${title}: ${k} picture${k === 1 ? '' : 's'}`, min: t / 60});
       toast(`${k} picture${k === 1 ? '' : 's'} drawn. ${streak()} day streak!`);
     }});
   }
@@ -551,14 +646,14 @@ const Refs = (() => {
     let t = msg;
     if (!t && loadErr) { t = loadErr; btn.hidden = false; btn.textContent = 'Try again'; btn.onclick = () => refresh().then(() => analyze()); }
     else if (!t && prog) t = `Suggesting tags: ${prog.i} of ${prog.n}.${prog.i ? '' : ' The first time downloads the model, about 30 MB.'} You can keep using the app.`;
-    else if (!t && pending() && Drive.clientId() && !Drive.token()) { t = `${pending()} added picture${pending() === 1 ? ' is' : 's are'} only on this device until you connect Google Drive.`; btn.hidden = false; btn.textContent = 'Connect'; btn.onclick = () => Drive.connect().then(afterConnect).catch(e => toast(e.message)); }
+    else if (!t && !TEST.on && pending() && Drive.clientId() && !Drive.token()) { t = `${pending()} added picture${pending() === 1 ? ' is' : 's are'} only on this device until you connect Google Drive.`; btn.hidden = false; btn.textContent = 'Connect'; btn.onclick = () => Drive.connect().then(afterConnect).catch(e => toast(e.message)); }
     else if (!t && (aiErr || n)) { t = (aiErr || 'Some pictures have no suggested tags yet.') + (n ? ` ${n} left.` : ''); btn.hidden = false; btn.textContent = 'Suggest tags'; btn.onclick = () => analyze(true); }
     $('rf-stat').hidden = !t; $('rf-stattxt').textContent = t; $('rf-ring').hidden = !prog || !!msg;
     if (prog) $('rf-bar').style.width = prog.i / prog.n * 100 + '%';
   }
   function paintInfo() {
     const n = files.length, nr = files.filter(f => !rec(f.id).r).length;
-    const s = !Drive.clientId() ? ' Tags and counts are on this device only. Set up Google Drive in Settings to sync them.' : syncErr || upErr ? ' Sync problem: ' + (syncErr || upErr) : !Drive.token() ? ' Tap Connect in Settings to sync tags and counts.' : pending() ? ` Saving ${pending()} to your Drive...` : ' Synced with your Drive.';
+    const s = TEST.on ? ' Test mode is on, so changes aren\'t kept or synced.' : !Drive.clientId() ? ' Tags and counts are on this device only. Set up Google Drive in Settings to sync them.' : syncErr || upErr ? ' Sync problem: ' + (syncErr || upErr) : !Drive.token() ? ' Tap Connect in Settings to sync tags and counts.' : pending() ? ` Saving ${pending()} to your Drive...` : ' Synced with your Drive.';
     $('rf-info').textContent = `${n} picture${n === 1 ? '' : 's'}${nr ? `, ${nr} to review` : ''}.${s}`;
   }
   function draw() {
@@ -567,7 +662,7 @@ const Refs = (() => {
     $('rf-setup').hidden = !setupOn; $('rf-main').hidden = $('rf-tags').hidden = $('rf-refresh').hidden = $('rf-select').hidden = setupOn;
     $('rf-intro').hidden = !setupOn || editing; $('rf-change').textContent = configured() ? 'Change folder or key' : 'Connect a shared Drive folder'; $('rf-cancel').hidden = !editing;
     $('rf-selbar').hidden = !selecting || setupOn; if (setupOn) return;
-    paintInfo(); paintStatus(); drawDirs();
+    paintInfo(); paintStatus(); drawDirs(); drawPresets();
     for (const s of [inc, exc]) for (const id of s) if (!tags.get(id) || tags.get(id).del) s.delete(id);
     seg2();
     const count = new Map(); files.filter(f => within(f, dir)).forEach(f => rec(f.id).g.forEach(t => count.set(t, (count.get(t) || 0) + 1)));
@@ -577,7 +672,8 @@ const Refs = (() => {
     const list = filtered(), word = q.trim();
     $('rf-find').hidden = !(word && files.length && !tagByName(word)); $('rf-find').textContent = `Find "${word}" in the pictures and tag it`;
     $('rf-clear').hidden = !(inc.size + exc.size || q || only !== 'all');
-    $('rf-n').textContent = `${list.length} match${list.length === 1 ? '' : 'es'}`; $('rf-draw').disabled = !list.length;
+    $('rf-n').textContent = `${list.length} match${list.length === 1 ? '' : 'es'}`; $('rf-draw').disabled = !list.length; $('rf-presets').querySelectorAll('.go').forEach(b => { b.disabled = !files.length; });
+    $('rf-reset').hidden = !files.some(f => drawn(f.id));
     $('rf-select').textContent = selecting ? 'Cancel' : 'Select';
     for (const id of sel) if (!files.some(f => f.id === id)) sel.delete(id);
     $('rf-seln').textContent = `${sel.size} selected`; ['rf-seltag', 'rf-selok', 'rf-seldraw'].forEach(x => $(x).disabled = !sel.size);
@@ -648,13 +744,16 @@ const Refs = (() => {
   $('rf-q').oninput = () => { q = $('rf-q').value; shown = 60; draw(); };
   $('rf-find').onclick = () => wantTag(q, t => { q = $('rf-q').value = ''; findMatches(t); });
   $('rf-clear').onclick = () => { inc.clear(); exc.clear(); only = 'all'; q = $('rf-q').value = ''; shown = 60; draw(); };
+  $('rf-newpre').onclick = () => editPreset(null);
+  $('rf-reset').onclick = resetCounts;
   $('rf-draw').onclick = () => setup(filtered().map(f => f.id));
   $('rf-more').onclick = () => { shown += 60; draw(); };
 
   async function start() { // on app open: look for new pictures, take in changes from other devices, then tag
     await init(); draw();
-    await refresh(); await syncUps(); await sync(); analyze();
+    await refresh(); await syncUps(); await sync();
+    if (TEST.on) draw(); else analyze(); // tagging that wouldn't be kept only starts from the button
   }
   const render = () => init().then(draw);
-  return {start, render, add, place, sync: async () => { await syncUps(); await sync(); }, _t: {mergeRec, parseFolder, stem}};
+  return {start, render, add, place, resetCounts, sync: async () => { await syncUps(); await sync(); }, _t: {mergeRec, parseFolder, stem}};
 })();
