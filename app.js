@@ -22,7 +22,7 @@ const nice = s => parse(s).toLocaleDateString(undefined, {weekday: 'short', mont
 function fresh() {
   return {v: 1, t: Date.now(), start: ymd(mondayOf(new Date())), days: {}, frozen: [], freezes: 1, best: 0,
     log: [], gestures: 0, ms: {}, badges: {}, frozenCount: 0, early: 0, late: 0,
-    set: {sound: true, warm: 2, gdur: 60, gcnt: 10, gsrc: 'built', wmin: 2, fmin: 15, autoUp: true, pcat: 'any', plv: 'auto'}};
+    set: {sound: true, warm: 2, gdur: 60, gcnt: 10, gsrc: 'built', wmin: 2, fmin: 15, autoUp: true, pcat: 'any', plv: 'auto', rmode: 'gesture', rsecs: {gesture: 60, short: 600, long: 1800}, rcnt: {gesture: 10, short: 2, long: 1}}};
 }
 function norm(p) {
   const f = fresh(); p = Object.assign(f, p || {}); p.set = Object.assign(fresh().set, p.set || {});
@@ -106,11 +106,11 @@ function logSession(e) {
 let toastT = null;
 function toast(m) { const t = $('toast'); t.textContent = m; t.classList.add('on'); clearTimeout(toastT); toastT = setTimeout(() => t.classList.remove('on'), 3200); }
 window.toast = toast;
-function ask(title, body, yes, yesLabel) {
-  $('m-t').textContent = title; $('m-b').textContent = body; $('m-yes').textContent = yesLabel || 'Yes';
+function ask(title, body, yes, yesLabel, no, noLabel) {
+  $('m-t').textContent = title; $('m-b').textContent = body; $('m-yes').textContent = yesLabel || 'Yes'; $('m-no').textContent = noLabel || 'Cancel';
   $('modal').hidden = false;
   $('m-yes').onclick = () => { $('modal').hidden = true; yes(); };
-  $('m-no').onclick = () => { $('modal').hidden = true; };
+  $('m-no').onclick = () => { $('modal').hidden = true; if (no) no(); };
 }
 let actx = null;
 function beep(f = 880, ms = 160) {
@@ -169,7 +169,7 @@ async function refreshScanCount() { try { scanCount = (await DB.all()).length; }
 
 /* ---------- routing ---------- */
 let view = 'home';
-const MAIN = ['home', 'journey', 'tools', 'gallery', 'badges', 'stats', 'settings'];
+const MAIN = ['home', 'journey', 'tools', 'refs', 'gallery', 'badges', 'stats', 'settings'];
 function show(v) {
   if (v === 'session' && !S) v = 'home';
   if (v === 'stage' && !ST) v = 'tools';
@@ -177,9 +177,10 @@ function show(v) {
   view = v;
   document.querySelectorAll('.view').forEach(s => s.classList.toggle('on', s.id === 'v-' + v));
   document.querySelectorAll('.nav a').forEach(a => a.classList.toggle('on', a.dataset.v === v));
+  const on = document.querySelector('.nav a.on'); if (on) { const n = on.parentNode; n.scrollLeft = on.offsetLeft - (n.clientWidth - on.offsetWidth) / 2; }
   if (location.hash.slice(1) !== v && MAIN.includes(v)) history.replaceState(null, '', '#' + v);
   window.scrollTo(0, 0);
-  ({home: renderHome, journey: renderJourney, tools: renderTools, gallery: renderGallery, badges: renderBadges, stats: renderStats, settings: renderSettings, session: renderSession}[v] || (() => {}))();
+  ({home: renderHome, journey: renderJourney, tools: renderTools, refs: () => Refs.render(), gallery: renderGallery, badges: renderBadges, stats: renderStats, settings: renderSettings, session: renderSession}[v] || (() => {}))();
 }
 window.addEventListener('hashchange', () => { const v = location.hash.slice(1); if (MAIN.includes(v) && v !== view) show(v); });
 
@@ -327,23 +328,39 @@ function runStage(cfg) {
   stTick = setInterval(stageUpd, 200);
 }
 function stageItem() {
-  const it = ST.items[ST.i]; ST.clock = new Clock(); ST.clock.start(); ST.warned = false;
-  $('st-body').innerHTML = it.render();
-  $('st-count').textContent = `${ST.i + 1} of ${ST.items.length}`;
+  const it = ST.items[ST.i], st = ST; ST.clock = new Clock(); ST.warned = false; ST.counted = false;
+  $('st-body').innerHTML = it.render ? it.render() : '';
+  $('st-done').hidden = !st.countDone; $('st-next').textContent = st.countDone ? 'Skip' : 'Next';
+  st.loading = !!it.mount;
+  if (it.mount) {
+    // the timer waits until the picture is on screen
+    st.total.pause();
+    it.mount($('st-body'), () => { if (ST !== st || st.items[st.i] !== it || !st.loading) return; st.loading = false; if (!st.paused) { st.clock.start(); st.total.start(); } });
+  } else ST.clock.start();
+  $('st-count').textContent = ST.countDone && innerWidth < 560 ? `${ST.i + 1}/${ST.items.length}` : `${ST.i + 1} of ${ST.items.length}`;
   $('st-pause').textContent = 'Pause'; ST.paused = false;
   stageUpd();
 }
 function stageUpd() {
   if (!ST) return;
   const it = ST.items[ST.i], left = it.secs - ST.clock.secs;
-  $('st-time').textContent = mmss(left);
+  $('st-time').textContent = left >= 0 ? mmss(left) : '+' + mmss(-left); $('st-time').classList.toggle('over', left < 0);
   $('st-prog').style.width = Math.min(100, ST.clock.secs / it.secs * 100) + '%';
   if (left <= 5.2 && left > 0 && !ST.warned && it.secs >= 30) { ST.warned = true; beep(520, 90); }
-  if (left <= 0) stageNext(true);
+  if (left <= 0) {
+    if (!it.hold) return stageNext(true);
+    // longer drawings keep going after the bell until you tap Done
+    if (!ST.counted) { countItem(); beep(660); setTimeout(() => beep(990, 300), 200); toast('Time! Tap Done when you\'re finished.'); }
+  }
 }
-function stageNext(auto) {
+function countItem() {
+  if (ST.counted) return;
+  ST.counted = true; ST.completed++;
+  const it = ST.items[ST.i]; if (it.onDone) it.onDone();
+}
+function stageNext(auto, skipped) {
   if (!ST) return;
-  ST.completed++;
+  if (!skipped) countItem();
   if (auto) beep(880);
   if (ST.i + 1 >= ST.items.length) return endStage(true);
   ST.i++; stageItem();
@@ -353,21 +370,23 @@ function endStage(finished) {
   if (!ST) return;
   const c = ST, secs = c.total.secs; c.total.pause();
   clearInterval(stTick);
-  const done = c.done; const n = finished ? c.items.length : c.completed;
+  const done = c.done; const n = c.completed;
   if (done) done(n, secs);
   stopStage(); show(c.back || 'tools');
 }
 $('st-quit').onclick = () => endStage(false);
-$('st-next').onclick = () => stageNext(false);
+$('st-next').onclick = () => stageNext(false, !!(ST && ST.countDone));
+$('st-done').onclick = () => stageNext(false);
 $('st-pause').onclick = () => {
   if (!ST) return;
-  if (ST.paused) { ST.clock.start(); ST.total.start(); ST.paused = false; $('st-pause').textContent = 'Pause'; }
+  if (ST.paused) { if (!ST.loading) { ST.clock.start(); ST.total.start(); } ST.paused = false; $('st-pause').textContent = 'Pause'; }
   else { ST.clock.pause(); ST.total.pause(); ST.paused = true; $('st-pause').textContent = 'Resume'; }
 };
 document.addEventListener('keydown', e => {
   if (view !== 'stage' || !ST) return;
   if (e.key === ' ') { e.preventDefault(); $('st-pause').click(); }
-  if (e.key === 'ArrowRight') stageNext(false);
+  if (e.key === 'ArrowRight') $('st-next').click();
+  if (e.key === 'Enter' && ST.countDone && !(e.target && e.target.tagName === 'BUTTON')) stageNext(false);
   if (e.key === 'Escape') endStage(false);
 });
 
@@ -592,7 +611,7 @@ $('dr-savecid').onclick = () => {
 $('dr-clearcid').onclick = () => ask('Change the client ID?', 'You\'ll need to paste a client ID again and reconnect. Scans on this device are kept.', () => { Drive.disconnect(); Drive.setClientId(null); renderSettings(); });
 $('dr-connect').onclick = async () => {
   if (Drive.token()) { Drive.disconnect(); renderSettings(); return toast('Disconnected from Google Drive'); }
-  try { await Drive.connect(); renderSettings(); toast('Connected to Google Drive'); await cloudPull(true); uploadPending(false); }
+  try { await Drive.connect(); renderSettings(); toast('Connected to Google Drive'); await cloudPull(true); uploadPending(false); Refs.sync(); }
   catch (e) { toast(e.message); renderSettings(); }
 };
 async function uploadPending(interactive) {
@@ -606,7 +625,7 @@ async function uploadPending(interactive) {
 $('dr-upall').onclick = () => uploadPending(true);
 $('dr-sync').onclick = async () => {
   if (!Drive.token()) { try { await Drive.connect(); } catch (e) { return toast(e.message); } }
-  await cloudPull(true); renderSettings();
+  await cloudPull(true); Refs.sync(); renderSettings();
 };
 $('dr-auto').onchange = e => { P.set.autoUp = e.target.checked; save(true); };
 $('se-sound').onchange = e => { P.set.sound = e.target.checked; save(true); if (P.set.sound) beep(); };
@@ -640,7 +659,7 @@ async function cloudPull(verbose) {
     } else { await Drive.saveProgress(P); if (verbose) toast('Progress synced'); }
   } catch (e) { if (verbose) toast(e.message); }
 }
-document.addEventListener('visibilitychange', () => { if (!document.hidden) { if (Drive.token()) cloudPull(false); if (view === 'home') renderHome(); } });
+document.addEventListener('visibilitychange', () => { if (!document.hidden) { if (Drive.token()) { cloudPull(false); Refs.sync(); } if (view === 'home') renderHome(); } });
 
 /* ---------- start ---------- */
 document.querySelectorAll('.nav a').forEach(a => a.addEventListener('click', e => { e.preventDefault(); show(a.dataset.v); }));
@@ -649,5 +668,6 @@ refreshScanCount().then(() => {
   const v = location.hash.slice(1);
   show(MAIN.includes(v) ? v : 'home');
   if (Drive.token()) cloudPull(false);
+  Refs.start();
 });
 if ('serviceWorker' in navigator && location.protocol === 'https:') navigator.serviceWorker.register('sw.js').catch(() => {});

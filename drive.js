@@ -95,17 +95,19 @@ const Drive = (() => {
     const r = await api(`https://www.googleapis.com/drive/v3/files?q=${q(`name='${name}' and '${parent}' in parents and trashed=false`)}&fields=files(id,modifiedTime)`);
     return r.files && r.files[0];
   }
-  async function loadProgress() {
-    const f = await findFile(PROG); if (!f) return null;
+  async function loadJson(name) {
+    const f = await findFile(name); if (!f) return null;
     return api(`https://www.googleapis.com/drive/v3/files/${f.id}?alt=media`);
   }
-  async function saveProgress(obj) {
+  async function saveJson(name, obj) {
     const blob = new Blob([JSON.stringify(obj)], {type: 'application/json'});
-    const f = await findFile(PROG);
+    const f = await findFile(name);
     if (f) return multipart({}, blob, 'PATCH', f.id);
     const parent = await folder();
-    return multipart({name: PROG, parents: [parent], mimeType: 'application/json'}, blob, 'POST');
+    return multipart({name, parents: [parent], mimeType: 'application/json'}, blob, 'POST');
   }
+  const loadProgress = () => loadJson(PROG);
+  const saveProgress = obj => saveJson(PROG, obj);
 
-  return {clientId, setClientId, token, connect, disconnect, wasConnected, uploadImage, loadProgress, saveProgress};
+  return {clientId, setClientId, token, connect, disconnect, wasConnected, uploadImage, loadJson, saveJson, loadProgress, saveProgress};
 })();
