@@ -334,6 +334,25 @@ textarea{min-height:80px;font-size:13px!important;font-family:ui-monospace,monos
 .crumbs .link{margin:0;font-size:16px}
 @media(max-width:560px){.dirs{display:flex;overflow-x:auto;scrollbar-width:none;margin-right:-16px;padding-right:16px}.fd{flex:none;width:200px}}
 
+/* minimizing, moving and loading more */
+.fold{display:inline-flex;align-items:center;gap:6px;min-height:44px;padding:0 8px 0 0;font:800 20px/1.1 "Bricolage Grotesque",sans-serif}
+.fold svg{width:20px;height:20px;transition:transform .15s}
+.fold[aria-expanded=false] svg{transform:rotate(-90deg)}
+.fold .small{font-family:"Nunito Sans",system-ui,sans-serif;font-weight:400}
+#rf-fdirs{margin-top:10px}
+#rf-fdirs+.dirs{margin-top:4px}
+.more{height:1px}
+.mvlist{display:grid;gap:6px;margin-top:14px}
+.mv{display:flex;align-items:center;gap:10px;min-height:48px;padding:6px 14px;border:1px solid var(--line);border-radius:12px;background:var(--p1);text-align:left;font-weight:800;overflow-wrap:anywhere}
+.mv small{margin-left:auto;flex:none;color:var(--mut);font-weight:400}
+.mv:hover{background:var(--p2)}
+.mv[aria-pressed=true]{background:var(--ink);border-color:var(--ink);color:#fff}
+.mv[aria-pressed=true] small{color:#ddd}
+.dock{position:fixed;left:50%;bottom:16px;transform:translateX(-50%);z-index:20;width:min(900px,calc(100vw - 32px));max-height:40vh;overflow:auto;background:#fff;border:2px solid var(--ink);border-radius:20px;padding:14px 16px;box-shadow:0 10px 40px #0003}
+.dock>div{display:flex;flex-wrap:wrap;gap:8px;margin-top:10px}
+.dock span{min-height:48px;padding:10px 16px;border:2px dashed var(--line);border-radius:12px;background:var(--p1);font-weight:800;overflow-wrap:anywhere}
+.fd.over,.crumbs .over,.dock .over{outline:3px solid var(--acc);outline-offset:1px;background:var(--acc2)}
+
 /* presets */
 .phead{display:flex;flex-wrap:wrap;align-items:baseline;gap:0 12px;margin-top:20px}
 .phead h3{margin:0}

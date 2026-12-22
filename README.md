@@ -59,7 +59,11 @@ Each folder shows up as a group at the top of the library, both for uploads and 
 
 Open a folder and tap **Rename** to change its name. For folders you added in the app, the folder in Google Drive and your other devices follow. The app can only read your shared folder, so a new name for a folder there shows in the app on all your devices while Google Drive keeps the old one.
 
-Pictures you already have are skipped when you add images, even under another name, in another folder, or resized. If a skipped picture only looks the same, the app shows it next to yours and you can add it anyway. **Find duplicates**, at the bottom of References, looks for copies already in the library. You choose which copy to keep, and it gets the tags, favorite and drawn counts of the others. Copies added in the app are deleted (Google Drive keeps them in its trash for 30 days). Copies in the shared folder are only hidden in the app.
+To organize the library, move pictures and folders around. Open a folder and tap **Move**, or tap **Select**, pick pictures and tap **Move**. A single picture also has a **Move** button when you open it. On a computer you can drag a picture, a selection or a folder onto another folder instead. Tags, favorites and drawn counts stay with each picture. What you added in the app moves in Google Drive too (right away, or the next time you're connected). Moving single pictures out of a folder can leave an empty folder behind in Drive, because the app can't tell whether you keep other files there. The app can only read your shared folder, so moves there show in the app on all your devices while Google Drive stays as it was. A picture you add to that Drive folder later shows up under its Drive folder.
+
+Tap **Folders** or **Pictures** to minimize that section. Each device remembers what you left closed.
+
+Pictures you already have are skipped when you add images, even under another name, in another folder, or resized. If a skipped picture only looks the same, the app shows it next to yours and you can add it anyway. **Find duplicates**, just above the pictures in References, looks for copies already in the library. You choose which copy to keep, and it gets the tags, favorite and drawn counts of the others. Copies added in the app are deleted (Google Drive keeps them in its trash for 30 days). Copies in the shared folder are only hidden in the app.
 
 ## Reference photos setup
 
@@ -89,7 +93,7 @@ Notes:
 - Anyone who has the shared folder's link can see the pictures in it, so don't put personal photos there. The link and key are saved only in your browser. They are not in this repository, in your progress code or in the synced files.
 - Tags are suggested on your device. No picture is sent to an AI service. The first time, the app downloads a picture model (about 30 MB), and the first search for a new tag downloads its text half (about 45 MB more). Both come from Hugging Face and jsDelivr and stay in the browser's cache.
 - Suggestions are a starting point. Subjects like animals, food, vehicles and rooms are fairly reliable. Poses, clothing and light need more fixing.
-- **Reset drawn counts**, at the bottom of References and in Settings, sets every picture back to "Never drawn" on all your synced devices. Pictures, tags, favorites and presets stay, and so do your streak and stats.
+- **Reset drawn counts**, just above the pictures in References and in Settings, sets every picture back to "Never drawn" on all your synced devices. Pictures, tags, favorites and presets stay, and so do your streak and stats.
 - Tags, favorites, presets and drawn counts sync through a file in your `Sketch Quest` folder while you're connected to Google Drive in Settings.
 
 The picture model is Apple's MobileCLIP-S0, converted by Xenova: https://huggingface.co/Xenova/mobileclip_s0. The tag phrases are in `ref-tags.js`, and `tools/build-vectors.html` rebuilds `ref-vectors.js` after you change them.

@@ -63,6 +63,8 @@ const Drive = (() => {
   const q = s => encodeURIComponent(s);
 
   const FOLDER_TYPE = 'application/vnd.google-apps.folder';
+  /* The app's folders with this name, oldest first. */
+  const foldersNamed = async (name, parent) => (await api(`https://www.googleapis.com/drive/v3/files?q=${q(`name='${name.replace(/[\\']/g, '\\$&')}' and mimeType='${FOLDER_TYPE}' and trashed=false${parent ? ` and '${parent}' in parents` : ''}`)}&orderBy=createdTime&fields=files(id)&spaces=drive`)).files || [];
   /* Finds one of the app's folders, or makes it. Calls at the same time share one search, so it is never made twice. */
   const finding = {};
   function findFolder(key, name, parent) {
@@ -71,8 +73,8 @@ const Drive = (() => {
       if (cached) {
         try { const f = await api(`https://www.googleapis.com/drive/v3/files/${cached}?fields=id,trashed,name,parents`); if (f && !f.trashed && (!key.startsWith(K.refs + '/') || (f.name === name && (f.parents || []).includes(parent)))) return cached; } catch (e) { if (e.auth) throw e; }
       }
-      const found = await api(`https://www.googleapis.com/drive/v3/files?q=${q(`name='${name.replace(/[\\']/g, '\\$&')}' and mimeType='${FOLDER_TYPE}' and trashed=false${parent ? ` and '${parent}' in parents` : ''}`)}&orderBy=createdTime&fields=files(id)&spaces=drive`);
-      let id = found.files && found.files[0] && found.files[0].id;
+      const found = await foldersNamed(name, parent);
+      let id = found[0] && found[0].id;
       if (!id) {
         const f = await api('https://www.googleapis.com/drive/v3/files?fields=id', {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({name, mimeType: FOLDER_TYPE, ...(parent ? {parents: [parent]} : {})})});
         id = f.id;
@@ -115,10 +117,15 @@ const Drive = (() => {
     const to = await refFolder(dir, made), from = (file.parents || []).filter(p => p !== to);
     return api(`https://www.googleapis.com/drive/v3/files/${q(file.id)}?fields=id${(file.parents || []).includes(to) ? '' : '&addParents=' + q(to)}${from.length ? '&removeParents=' + q(from.join()) : ''}`, {method: 'PATCH', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({description: dir})});
   }
-  /* Renames the folder itself. The pictures' descriptions still hold the old path, so follow with moveRef for each. */
-  async function renameRefDir(from, to) {
-    const id = await refFolder(from, new Map()), name = to.slice(to.lastIndexOf('/') + 1);
-    await api(`https://www.googleapis.com/drive/v3/files/${q(id)}?fields=id`, {method: 'PATCH', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({name})});
+  /* Moves or renames the folder itself. The pictures' descriptions still hold the old path, so follow with moveRef for each.
+     Does nothing when there's no such folder, or when the new place already has one: moveRef then moves the pictures over. */
+  async function moveRefDir(from, to) {
+    const cut = to.lastIndexOf('/'), name = to.slice(cut + 1), made = new Map(); let id = await refFolder('', made);
+    for (const part of from.split('/')) { const f = (await foldersNamed(part, id))[0]; if (!f) return; id = f.id; }
+    const parent = await refFolder(cut < 0 ? '' : to.slice(0, cut), made);
+    if ((await foldersNamed(name, parent)).some(f => f.id !== id)) return;
+    const old = ((await api(`https://www.googleapis.com/drive/v3/files/${q(id)}?fields=parents`)).parents || []), away = old.filter(p => p !== parent);
+    await api(`https://www.googleapis.com/drive/v3/files/${q(id)}?fields=id${old.includes(parent) ? '' : '&addParents=' + q(parent)}${away.length ? '&removeParents=' + q(away.join()) : ''}`, {method: 'PATCH', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({name})});
     set(K.refs + '/' + from, null); set(K.refs + '/' + to, id);
   }
   /* Includes the ones in Drive's trash, so other devices know to remove their copy. */
@@ -164,5 +171,5 @@ const Drive = (() => {
   const loadProgress = () => loadJson(PROG);
   const saveProgress = obj => saveJson(PROG, obj);
 
-  return {clientId, setClientId, token, connect, disconnect, wasConnected, uploadImage, uploadRef, moveRef, renameRefDir, listRefs, trash, listImages, tidy, download, loadJson, saveJson, loadProgress, saveProgress};
+  return {clientId, setClientId, token, connect, disconnect, wasConnected, uploadImage, uploadRef, moveRef, moveRefDir, listRefs, trash, listImages, tidy, download, loadJson, saveJson, loadProgress, saveProgress};
 })();
