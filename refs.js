@@ -2,7 +2,7 @@
    and runs drawing sessions from them. Uses helpers from app.js ($, esc, ask, toast, seg, runStage...). */
 const Refs = (() => {
   const $ = id => document.getElementById(id);
-  const K = {folder: 'sq.ref.folder', key: 'sq.ref.key', dev: 'sq.ref.dev', busy: 'sq.ref.busy'};
+  const K = {folder: 'sq.ref.folder', key: 'sq.ref.key', dev: 'sq.ref.dev', busy: 'sq.ref.busy', closed: 'sq.ref.closed'};
   const get = k => { try { return TEST.ls.getItem(k) || ''; } catch (e) { return ''; } };
   const set = (k, v) => { try { v ? TEST.ls.setItem(k, v) : TEST.ls.removeItem(k); } catch (e) {} };
   const API = 'https://www.googleapis.com/drive/v3/files';
@@ -45,7 +45,7 @@ const Refs = (() => {
   const keep = ({blob, ...u}) => ups.set(u.id, u);
 
   /* recs: what you did with each picture. {id, g: tag ids, r: reviewed, t: time of last tag edit,
-     f: favorite, ft: its time, h: id of the copy shown instead of this one, ht: its time, c: {device: times drawn}, l: last drawn}. Counts are kept per device
+     f: favorite, ft: its time, p: folder you moved it to when it's from the shared folder, or null, pt: its time, h: id of the copy shown instead of this one, ht: its time, c: {device: times drawn}, l: last drawn}. Counts are kept per device
      so that two devices drawing the same picture add up instead of overwriting each other. */
   const recs = new Map(), vecs = new Map(), tags = new Map(), thumbUrl = new Map();
   /* Drawn counts from before `resetAt` no longer count, on any device. */
@@ -55,6 +55,7 @@ const Refs = (() => {
   const apart = new Set(), sigs = new Map(); // pairs you said are different pictures; what each picture looks like
   let files = [], shared = [], ready = null, listed = false, loadErr = '';
   function combine() { // files: everything in the library, newest first
+    for (const f of shared) { if (f.home == null) f.home = f.dir || ''; const p = rec(f.id).p; f.dir = p == null ? f.home : p; } // home: its folder on Drive
     const onDrive = new Set([...ups.values()].map(u => u.driveId));
     const l = [...[...ups.values()].map(u => ({id: u.id, name: u.name, at: new Date(u.ts).toISOString(), link: '', dir: u.dir || '', sha: u.sha || '', up: true})), ...shared.filter(f => !onDrive.has(f.id))], ids = new Set(l.map(f => f.id));
     files = l.filter(f => !standIn(f.id, ids)).sort((a, b) => a.at < b.at ? 1 : -1); hiddenN = l.length - files.length;
@@ -66,7 +67,7 @@ const Refs = (() => {
     while (x && ids.has(x)) { const i = seen.indexOf(x); if (i >= 0) return id !== seen.slice(i).sort()[0]; seen.push(x); x = rec(x).h; }
     return seen.length > 1;
   }
-  const blank = id => ({id, g: [], r: 0, t: 0, f: 0, ft: 0, h: '', ht: 0, c: {}, l: 0});
+  const blank = id => ({id, g: [], r: 0, t: 0, f: 0, ft: 0, p: null, pt: 0, h: '', ht: 0, c: {}, l: 0});
   const rec = id => { let r = recs.get(id); if (!r) recs.set(id, r = blank(id)); return r; };
   const drawn = id => Object.values(rec(id).c).reduce((a, b) => a + b, 0);
   const liveTags = () => [...tags.values()].filter(t => !t.del);
@@ -85,6 +86,7 @@ const Refs = (() => {
         resetAt = ((await db.get('kv', 'reset')) || {}).v || 0;
         for (const p of ((await db.get('kv', 'presets')) || {}).v || []) presets.set(p.id, p);
         names = ((await db.get('kv', 'names')) || {}).v || {}; ((await db.get('kv', 'apart')) || {v: []}).v.forEach(x => apart.add(x));
+        dirMoves = ((await db.get('kv', 'dirmoves')) || {}).v || [];
         (await upDb.all()).forEach(keep);
       } catch (e) { loadErr = 'This browser is blocking storage, so tags and counts can\'t be saved here.'; }
       combine();
@@ -297,6 +299,8 @@ const Refs = (() => {
   const gone = new Set(); // deleted during this visit, so a sync already under way doesn't bring them back
   async function drop(id) { gone.add(id); await upDb.del(id); ups.delete(id); thumbUrl.delete(id); db.del('thumbs', id).catch(() => {}); sigs.delete(id); db.del('kv', 'sig:' + id).catch(() => {}); }
   let upBusy = null, upAgain = false, upErr = '';
+  let dirMoves = []; // folders moved or renamed here that Drive doesn't know about yet: [[from, to], ...], in order
+  const keepMoves = () => db.put('kv', {id: 'dirmoves', v: dirMoves}).catch(() => {});
   /* Sends new pictures to Drive, and takes in what was added or deleted on other devices. */
   function syncUps() {
     if (!Drive.token()) return Promise.resolve();
@@ -307,13 +311,19 @@ const Refs = (() => {
     await init(); let got = 0; const made = new Map();
     try {
       const todo = new Map(), moves = [];
+      while (dirMoves.length) {
+        const [from, to] = dirMoves[0];
+        // if Drive refuses, the pictures still move one by one below
+        try { await Drive.moveRefDir(from, to); } catch (e) { if (e.auth || e.message === 'Failed to fetch') throw e; }
+        dirMoves.shift(); keepMoves();
+      }
       for (const f of await Drive.listRefs()) {
         const id = (f.appProperties || {}).sq, mine = ups.get(id); if (!id) continue;
         if (f.trashed) { if (mine && mine.driveId === f.id) await drop(id); }
         else if (!mine) { if (!gone.has(id)) todo.set(id, f); }
         else if (!mine.driveId) await linkUp(id, f.id); // uploaded before, but the answer got lost
         else if (mine.driveId === f.id && mine.move) moves.push([id, f]);
-        else if (mine.driveId === f.id && (f.description || '') !== (mine.dir || '')) await patch(id, u => { u.dir = f.description || ''; });
+        else if (mine.driveId === f.id && (f.description || '') !== (mine.dir || '')) await patch(id, u => { if (!u.move) u.dir = f.description || ''; });
       }
       const move1 = async ([id, f]) => { const u = ups.get(id); if (!u) return; const d = u.dir || ''; await Drive.moveRef(f, d, made); await patch(id, x => { if ((x.dir || '') === d) x.move = 0; }); };
       while (moves.length) { await Promise.all(moves.splice(0, 4).map(move1)); paintInfo(); }
@@ -351,18 +361,18 @@ const Refs = (() => {
   /* ---------- sync through the app's own files in Drive ---------- */
   let vecsDirty = false, syncT = null, syncing = false, again = false, syncErr = '';
   function mergeRec(a, b) {
-    const tag = b.t > a.t ? b : a, fav = b.ft > a.ft ? b : a, hid = (b.ht || 0) > (a.ht || 0) ? b : a, c = {...a.c};
+    const tag = b.t > a.t ? b : a, fav = b.ft > a.ft ? b : a, hid = (b.ht || 0) > (a.ht || 0) ? b : a, put = (b.pt || 0) > (a.pt || 0) ? b : a, c = {...a.c};
     for (const d in b.c) c[d] = Math.max(c[d] || 0, b.c[d]);
-    return {id: a.id, g: [...tag.g], r: tag.r, t: tag.t, f: fav.f, ft: fav.ft, h: hid.h || '', ht: hid.ht || 0, c, l: Math.max(a.l, b.l)};
+    return {id: a.id, g: [...tag.g], r: tag.r, t: tag.t, f: fav.f, ft: fav.ft, p: put.p == null ? null : put.p, pt: put.pt || 0, h: hid.h || '', ht: hid.ht || 0, c, l: Math.max(a.l, b.l)};
   }
   function clean(id, r) { // a synced file could be damaged, so only take what has the right shape
     const n = x => Number.isFinite(x) ? x : 0, c = {};
     if (!r || typeof r !== 'object') return null;
     for (const d in r.c || {}) if (n(r.c[d]) > 0) c[d] = r.c[d];
-    return {id, g: Array.isArray(r.g) ? r.g.filter(x => typeof x === 'string') : [], r: r.r ? 1 : 0, t: n(r.t), f: r.f ? 1 : 0, ft: n(r.ft), h: typeof r.h === 'string' ? r.h : '', ht: n(r.ht), c, l: n(r.l)};
+    return {id, g: Array.isArray(r.g) ? r.g.filter(x => typeof x === 'string') : [], r: r.r ? 1 : 0, t: n(r.t), f: r.f ? 1 : 0, ft: n(r.ft), p: typeof r.p === 'string' ? r.p : null, pt: n(r.pt), h: typeof r.h === 'string' ? r.h : '', ht: n(r.ht), c, l: n(r.l)};
   }
   const stable = o => JSON.stringify(o, (k, v) => v && typeof v === 'object' && !Array.isArray(v) ? Object.fromEntries(Object.entries(v).sort(([a], [b]) => a < b ? -1 : 1)) : v);
-  const snapshot = () => ({v: 1, reset: resetAt, presets: [...presets.values()], names, apart: [...apart].sort(), recs: Object.fromEntries([...recs.values()].filter(r => r.t || r.ft || r.l || r.ht).map(({id, ...r}) => [id, r])), tags: [...tags.values()].filter(t => t.t)});
+  const snapshot = () => ({v: 1, reset: resetAt, presets: [...presets.values()], names, apart: [...apart].sort(), recs: Object.fromEntries([...recs.values()].filter(r => r.t || r.ft || r.l || r.ht || r.pt).map(({id, ...r}) => [id, r])), tags: [...tags.values()].filter(t => t.t)});
   function syncSoon() { if (!Drive.token()) return; clearTimeout(syncT); syncT = setTimeout(sync, 5000); }
   async function sync() {
     await init();
@@ -488,13 +498,14 @@ const Refs = (() => {
     sheet(f.name, `<div class="rfv"><div><div class="big1"><img alt="${esc(f.name)}"></div></div><div>
       <p><b>${n ? `Drawn ${n}\u00d7` : 'Never drawn'}</b>${n ? `<span class="mut">, last ${ago(r.l)}</span>` : ''}</p>
       ${f.dir ? `<p class="mut small">Folder: ${esc(dirNames(f.dir).join(' / '))}</p>` : ''}
-      <div class="row"><button class="btn" id="rv-fav" aria-pressed="${!!r.f}"></button><button class="btn" id="rv-draw">Draw this</button></div>
+      <div class="row"><button class="btn" id="rv-fav" aria-pressed="${!!r.f}"></button><button class="btn" id="rv-move">Move</button><button class="btn" id="rv-draw">Draw this</button></div>
       <div id="rv-tags"></div></div></div>`,
       `<button class="btn" id="rv-prev" ${prev ? '' : 'disabled'}>Previous</button><button class="btn" id="rv-next" ${next ? '' : 'disabled'}>Next</button>${f.up ? '<button class="btn" id="rv-del">Delete</button>' : ''}${r.r ? '' : '<button class="btn pri" id="rv-ok">Tags look right</button>'}`);
     paint($('sh-b').querySelector('.big1 img'), f, 1200, ok => { if (!ok) toast('This picture couldn\'t be loaded'); });
     const fav = () => { const on = !!rec(id).f; $('rv-fav').textContent = on ? 'Remove favorite' : 'Add to favorites'; $('rv-fav').setAttribute('aria-pressed', on); }; fav();
     $('rv-fav').onclick = () => { setFav(id, !rec(id).f); fav(); };
     $('rv-draw').onclick = () => setup([id], false);
+    $('rv-move').onclick = () => openMove({ids: [id]});
     tagEditor($('rv-tags'), [id]);
     $('rv-prev').onclick = () => prev && openRef(prev.id); $('rv-next').onclick = () => next && openRef(next.id);
     if ($('rv-del')) $('rv-del').onclick = () => removeUps([id], () => next ? openRef(next.id) : closeSheet());
@@ -615,6 +626,7 @@ const Refs = (() => {
   /* ---------- the page ---------- */
   const inc = new Set(), exc = new Set(), sel = new Set();
   let q = '', only = 'all', shown = 60, selecting = false, editing = false;
+  const closed = new Set(get(K.closed).split(',').filter(Boolean)); // sections minimized on this device: dirs, pics
   const MONTH = 30 * 864e5;
   const SHOW = [['all', 'All', () => true], ['new', 'Needs review', id => !rec(id).r], ['fav', 'Favorites', id => !!rec(id).f], ['never', 'Never drawn', id => !drawn(id)], ['once', 'Drawn once', id => drawn(id) === 1],
     ['many', 'Drawn several times', id => drawn(id) > 1], ['old', 'Not drawn in 30 days', id => rec(id).l < Date.now() - MONTH]];
@@ -639,13 +651,14 @@ const Refs = (() => {
   function drawDirs() {
     if (dir && listed && !files.some(f => within(f, dir))) dir = '';
     const l = subDirs(dir), parts = dir ? dir.split('/') : [], box = $('rf-dirs'), key = JSON.stringify([dir, l.map(([d, x]) => [d, dirName(d), x.length, x[0].id])]);
-    $('rf-path').hidden = !dir; box.hidden = !l.length;
+    $('rf-path').hidden = !dir; box.hidden = !l.length || closed.has('dirs');
+    $('rf-fdirs').hidden = !l.length; $('rf-fdirs').setAttribute('aria-expanded', !closed.has('dirs')); $('rf-ndirs').textContent = l.length;
     $('rf-path').innerHTML = [['', 'All folders'], ...parts.map((p, i) => { const d = parts.slice(0, i + 1).join('/'); return [d, dirName(d)]; })]
-      .map(([d, n]) => d === dir ? `<span>${esc(n)}</span>` : `<button class="link" data-d="${esc(d)}">${esc(n)}</button><span class="mut">/</span>`).join('') + (dir ? '<button class="btn" id="rf-rename">Rename</button>' : '');
-    if (dir) $('rf-rename').onclick = () => renameDir(dir);
+      .map(([d, n]) => d === dir ? `<span>${esc(n)}</span>` : `<button class="link" data-d="${esc(d)}">${esc(n)}</button><span class="mut">/</span>`).join('') + (dir ? '<button class="btn" id="rf-rename">Rename</button><button class="btn" id="rf-move">Move</button>' : '');
+    if (dir) { $('rf-rename').onclick = () => renameDir(dir); $('rf-move').onclick = () => openMove({dir}); }
     $('rf-path').querySelectorAll('.link').forEach(b => b.onclick = () => goDir(b.dataset.d));
     if (box._k === key) return; box._k = key;
-    box.innerHTML = l.map(([d, x]) => `<button class="fd" data-d="${esc(d)}" data-id="${esc(x[0].id)}" title="${esc(dirName(d))}"><img alt=""><span><b>${esc(dirName(d))}</b><small>${x.length} picture${x.length === 1 ? '' : 's'}</small></span></button>`).join('');
+    box.innerHTML = l.map(([d, x]) => `<button class="fd" ${DRAG} data-d="${esc(d)}" data-id="${esc(x[0].id)}" title="${esc(dirName(d))}"><img alt="" draggable="false"><span><b>${esc(dirName(d))}</b><small>${x.length} picture${x.length === 1 ? '' : 's'}</small></span></button>`).join('');
     fill(box, l.map(([, x]) => x[0]));
     box.querySelectorAll('.fd').forEach(b => b.onclick = () => goDir(b.dataset.d));
   }
@@ -662,32 +675,27 @@ const Refs = (() => {
   function fill(root, list) {
     const by = new Map(list.map(f => [f.id, f]));
     const go = el => { const f = by.get(el.dataset.id); if (f) paint(el.querySelector('img'), f, 400); };
-    const els = root.querySelectorAll('[data-id]');
+    const els = Array.isArray(root) ? root : root.querySelectorAll('[data-id]');
     if (!('IntersectionObserver' in window)) return els.forEach(go);
     const io = new IntersectionObserver(es => es.forEach(e => { if (e.isIntersecting) { io.unobserve(e.target); go(e.target); } }), {rootMargin: '300px'});
     els.forEach(e => io.observe(e));
   }
   /* ---------- renaming a folder ---------- */
   function renameDir(d) {
-    const inside = files.filter(f => within(f, d)), fixed = shared.some(f => within(f, d)), was = dirName(d), up = d.slice(0, d.length - lastPart(d).length);
+    const inside = files.filter(f => within(f, d)), fixed = shared.some(f => within(f, d) && rec(f.id).p == null), was = dirName(d), parent = parentOf(d);
     sheet('Rename folder', `<form class="narrow" id="rn-f"><label class="fld">Name <input id="rn" maxlength="80" autocomplete="off"></label>
       <p class="mut mt">${fixed ? 'This folder has pictures from your shared Google Drive folder, which the app can only read. The new name shows in Sketch Quest on all your devices, and the folder in Google Drive keeps its old name. To change it there too, rename it in Google Drive.' : Drive.clientId() && !TEST.on ? 'The folder in Google Drive is renamed too, and your other devices follow.' : 'The name changes on this device.'}</p></form>`, '<button class="btn pri" id="rn-go">Rename</button>');
     $('rn').value = was; $('rn').focus(); $('rn').select();
     const go = async () => {
-      const v = $('rn').value.replace(/[\/\\]/g, '-').trim().replace(/\s+/g, ' '), to = up + v; if (!v) return toast('Type a name');
+      const v = cleanName($('rn').value), to = join(parent, v); if (!v) return toast('Type a name');
       if (v === was) return closeSheet();
-      const other = [...new Set([...ups.values(), ...shared].map(f => f.dir || '').filter(x => x.startsWith(up) && x !== up).map(x => up + x.slice(up.length).split('/')[0]))].find(x => x !== d && (x === to || dirName(x).toLowerCase() === v.toLowerCase()));
-      const done = text => { followDir(d, fixed ? d : other || to); closeSheet(); toast(text); };
-      if (fixed) { if (other) return toast(`You already have a folder called "${dirName(other)}"`); setName(d, v); syncSoon(); return done('Renamed in Sketch Quest'); }
+      const other = siblings(parent).find(x => x !== d && (x === to || dirName(x).toLowerCase() === v.toLowerCase()));
+      if (fixed) { if (other) return toast(`You already have a folder called "${dirName(other)}"`); setName(d, v); syncSoon(); closeSheet(); return toast('Renamed in Sketch Quest'); }
       const move = async target => {
         const b = $('rn-go'); if (b) b.disabled = true;
         try {
-          if (!TEST.on && [...ups.values()].some(u => within(u, d) && u.driveId)) { if (!Drive.token()) await Drive.connect(); if (!other) await Drive.renameRefDir(d, target); }
-          const ids = [...ups.values()].filter(u => within(u, d)).map(u => u.id);
-          for (const id of ids) await patch(id, u => { u.dir = target + u.dir.slice(d.length); u.move = 1; });
-          for (const x of Object.keys(names)) if (names[x].n && (x === d || x.startsWith(d + '/'))) setName(x, '');
-          if (!other && (names[target] || {}).n) setName(target, '');
-          combine(); done(other ? 'Folders combined' : 'Renamed'); syncUps(); syncSoon();
+          await relocateDir(d, target, !!other); if (!other) showAs(target, v);
+          closeSheet(); toast(other ? 'Folders combined' : 'Renamed');
         } catch (e) { if (b) b.disabled = false; toast(e.message); }
       };
       if (other) ask(`Combine with "${dirName(other)}"?`, `You already have a folder with that name. The ${inside.length} picture${inside.length === 1 ? '' : 's'} from "${was}" would move into it.`, () => move(other), 'Combine');
@@ -699,6 +707,110 @@ const Refs = (() => {
   function followDir(from, to) { // the open folder and presets keep pointing at the renamed folder
     if (from === to) return; const fix = x => x === from || x.startsWith(from + '/') ? to + x.slice(from.length) : x;
     dir = fix(dir); for (const p of presets.values()) if (!p.del && p.f && p.f.dir && fix(p.f.dir) !== p.f.dir) savePreset({...p, f: {...p.f, dir: fix(p.f.dir)}});
+  }
+
+  /* ---------- moving pictures and folders ---------- */
+  const DRAG = matchMedia('(hover:hover) and (pointer:fine)').matches ? 'draggable="true"' : ''; // on a phone it would get in the way of scrolling
+  const parentOf = d => d.slice(0, Math.max(0, d.lastIndexOf('/')));
+  const join = (d, name) => d ? d + '/' + name : name;
+  const cleanName = s => s.replace(/[\/\\]/g, '-').trim().replace(/\s+/g, ' ');
+  const everything = () => [...ups.values(), ...shared]; // also the hidden copies
+  /* The folders directly inside a folder. */
+  function siblings(parent) {
+    const at = parent ? parent + '/' : '';
+    return [...new Set(everything().map(f => f.dir || '').filter(x => x && x.startsWith(at)).map(x => at + x.slice(at.length).split('/')[0]))];
+  }
+  const calledSame = (parent, name, but) => siblings(parent).find(x => x !== but && dirName(x).toLowerCase() === name.toLowerCase());
+  /* A path in `parent` that no folder has yet. A renamed folder can still hold the path its old name gave it. */
+  function freePath(parent, name) { const l = siblings(parent); let p = join(parent, name); while (l.includes(p)) p += ' 2'; return p; }
+  function showAs(d, name) { if (dirName(d) !== name) setName(d, ''); if (dirName(d) !== name) setName(d, name); }
+  /* to: picture id -> its new folder. Pictures added in the app move on Drive too. The shared folder is read-only, so moves there are kept in the synced file. */
+  async function setDirs(to, then) {
+    const ch = [], now = Date.now();
+    for (const f of shared) if (to.has(f.id)) { const r = rec(f.id), d = to.get(f.id); f.dir = d; r.p = d === f.home ? null : d; r.pt = now; ch.push(f.id); }
+    if (ch.length) saveRecs(ch);
+    try { for (const [id, d] of to) if (ups.has(id)) await patch(id, u => { u.dir = d; u.move = 1; }); }
+    finally { combine(); if (then) then(); draw(); syncUps(); syncSoon(); }
+  }
+  /* Moves everything in folder d. `merge` means the new place is a folder that's already there. */
+  async function relocateDir(d, to, merge) {
+    const inside = everything().filter(f => within(f, d)), had = new Set(everything().map(f => f.dir || ''));
+    if (!merge && inside.some(f => f.driveId)) { dirMoves.push([d, to]); keepMoves(); }
+    for (const x of Object.keys(names)) if (names[x].n && within({dir: x}, d)) { // names given to it, and to folders inside it, go along
+      const y = to + x.slice(d.length); if (merge ? x !== d && !had.has(y) : true) setName(y, names[x].n); setName(x, '');
+    }
+    await setDirs(new Map(inside.map(f => [f.id, to + f.dir.slice(d.length)])), () => followDir(d, to));
+  }
+  const pics = n => `${n} picture${n === 1 ? '' : 's'}`;
+  /* what: {ids} for pictures or {dir} for a folder. Goes into folder `to`, or into a folder called `name` inside it. */
+  async function move(what, to, name) {
+    let isNew = false;
+    if (name) { const old = calledSame(to, name); isNew = !old; to = old || freePath(to, name); }
+    const place = () => to ? `"${name && isNew ? name : dirName(to)}"` : 'the main page';
+    const run = async (work, text) => { try { await work(); toast(text); return true; } catch (e) { toast(e.message || 'That didn\'t work. Try again.'); } };
+    if (what.ids) {
+      const ids = what.ids.filter(id => files.some(f => f.id === id && (f.dir || '') !== to)); if (!ids.length) return toast('Already there');
+      if (isNew) showAs(to, name);
+      closeSheet(); selecting = false; sel.clear();
+      return run(() => setDirs(new Map(ids.map(id => [id, to]))), `Moved ${pics(ids.length)} to ${place()}`);
+    }
+    const d = what.dir, was = dirName(d);
+    if (within({dir: to}, d)) return toast('A folder can\'t go inside itself');
+    if (parentOf(d) === to) return toast('Already there');
+    const other = calledSame(to, was, d), target = other || freePath(to, lastPart(d)), where = place();
+    const go = () => { if (isNew) showAs(to, name); closeSheet(); return run(async () => { const p = relocateDir(d, target, !!other); if (!other) showAs(target, was); await p; }, other ? 'Folders combined' : `Moved "${was}" to ${where}`); };
+    if (!other) return go();
+    ask(`Combine with "${dirName(other)}"?`, `There's already a folder with that name in ${where}. The ${pics(files.filter(f => within(f, d)).length)} from the one you're moving would go into it.`, go, 'Combine');
+  }
+  /* The sheet for choosing where something goes. */
+  function openMove(what) {
+    const moving = what.dir ? files.filter(f => within(f, what.dir)) : files.filter(f => what.ids.includes(f.id)); if (!moving.length) return;
+    const all = new Set(); for (const f of files) for (let d = f.dir; d; d = parentOf(d)) all.add(d);
+    const rows = [], walk = (p, k) => [...all].filter(d => parentOf(d) === p && d !== what.dir).sort((a, b) => dirName(a).localeCompare(dirName(b), undefined, {numeric: true})).forEach(d => { rows.push([d, dirName(d), k]); walk(d, k + 1); });
+    walk('', 1);
+    const at = new Set(what.dir ? [parentOf(what.dir)] : moving.map(f => f.dir || '')), here = at.size === 1 ? [...at][0] : null;
+    let to = here;
+    sheet(what.dir ? `Move "${dirName(what.dir)}"` : `Move ${pics(moving.length)}`, `<div class="narrow"><p class="mut">Choose where ${what.dir || moving.length === 1 ? 'it goes' : 'they go'}.${moving.some(f => !f.up) ? ' Pictures from your shared Google Drive folder move in Sketch Quest only, because the app can\'t change that folder.' : ''}</p>
+      <div class="mvlist" role="group" aria-label="Folders">${[['', 'Main page', 0], ...rows].map(([d, n, k]) => `<button class="mv" data-d="${esc(d)}" style="margin-left:${Math.min(k, 5) * 18}px">${esc(n)}${d === here ? '<small>Here now</small>' : ''}</button>`).join('')}</div>
+      <form id="mv-f"><label class="fld"><span id="mv-l"></span> <input id="mv-n" maxlength="80" autocomplete="off" placeholder="Optional"></label></form></div>`, '<button class="btn pri" id="mv-go"></button>');
+    const lab = () => {
+      const n = cleanName($('mv-n').value), b = $('mv-go');
+      $('sh-b').querySelectorAll('.mv').forEach(x => x.setAttribute('aria-pressed', x.dataset.d === to));
+      $('mv-l').textContent = to ? `Or make a new folder inside "${dirName(to)}"` : 'Or make a new folder on the main page';
+      b.disabled = !n && (to === null || to === here); b.textContent = n ? `Move to new folder "${n}"` : b.disabled ? 'Choose a folder' : `Move to ${to ? `"${dirName(to)}"` : 'the main page'}`;
+      if (n && calledSame(to || '', n)) b.textContent = `Move to "${n}"`;
+    }; lab();
+    $('sh-b').querySelectorAll('.mv').forEach(x => x.onclick = () => { to = x.dataset.d; lab(); });
+    $('mv-n').oninput = lab;
+    const go = () => { if (!$('mv-go').disabled) move(what, to || '', cleanName($('mv-n').value)); };
+    $('mv-go').onclick = go; $('mv-f').onsubmit = e => { e.preventDefault(); go(); };
+  }
+  /* Dragging on a computer: onto a folder, onto the path above the folders, or onto the bar that shows up while you drag. */
+  let drag = null, over = null;
+  const canDrop = d => drag.dir ? parentOf(drag.dir) !== d && !within({dir: d}, drag.dir) : files.some(f => drag.ids.includes(f.id) && (f.dir || '') !== d);
+  function light(el) { if (over === el) return; if (over) over.classList.remove('over'); over = el; if (el) el.classList.add('over'); }
+  function endDrag() { if (!drag) return; drag = null; light(null); $('rf-dock').hidden = true; }
+  function openDock() {
+    if (!drag) return;
+    const above = []; for (let d = dir; d; d = parentOf(d)) above.unshift(parentOf(d));
+    const l = [...above, ...subDirs(dir).map(x => x[0])].filter(canDrop);
+    $('rf-dockt').textContent = `Drop ${drag.dir ? `"${dirName(drag.dir)}"` : pics(drag.ids.length)} on a folder`;
+    $('rf-dockl').innerHTML = l.map(d => `<span data-d="${esc(d)}">${d ? esc(dirName(d)) : 'Main page'}</span>`).join('') + '<span data-other>Another folder...</span>';
+    $('rf-dock').hidden = false;
+  }
+  {
+    const root = $('v-refs'), spot = e => { const el = e.target.closest && e.target.closest('[data-d],[data-other]'); return el && ('other' in el.dataset || canDrop(el.dataset.d)) ? el : null; };
+    root.addEventListener('dragstart', e => {
+      const el = e.target.closest && e.target.closest('[draggable=true]'); if (!el) return;
+      const id = el.dataset.id; drag = el.classList.contains('fd') ? {dir: el.dataset.d} : {ids: selecting && sel.has(id) ? [...sel] : [id]};
+      e.dataTransfer.effectAllowed = 'move'; e.dataTransfer.setData('text/plain', ''); setTimeout(openDock); // changing the page right away would cancel the drag
+    });
+    root.addEventListener('dragover', e => { if (!drag) return; const el = spot(e); light(el); if (el) { e.preventDefault(); e.dataTransfer.dropEffect = 'move'; } });
+    root.addEventListener('drop', e => {
+      if (!drag) return; const el = spot(e), what = drag; e.preventDefault(); endDrag(); if (!el) return;
+      setTimeout(() => 'other' in el.dataset ? openMove(what) : move(what, el.dataset.d)); // after the browser has finished the drag
+    });
+    for (const t of ['dragend', 'pointermove']) document.addEventListener(t, endDrag); // see app.js for why both
   }
 
   /* ---------- duplicates ---------- */
@@ -833,7 +945,7 @@ const Refs = (() => {
     let t = msg;
     if (!t && loadErr) { t = loadErr; btn.hidden = false; btn.textContent = 'Try again'; btn.onclick = () => refresh().then(() => analyze()); }
     else if (!t && prog) t = `Suggesting tags: ${prog.i} of ${prog.n}.${prog.i ? '' : ' The first time downloads the model, about 30 MB.'} You can keep using the app.`;
-    else if (!t && !TEST.on && pending() && Drive.clientId() && !Drive.token()) { t = `${pending()} added picture${pending() === 1 ? ' is' : 's are'} only on this device until you connect Google Drive.`; btn.hidden = false; btn.textContent = 'Connect'; btn.onclick = () => Drive.connect().then(afterConnect).catch(e => toast(e.message)); }
+    else if (!t && !TEST.on && (pending() || moving()) && Drive.clientId() && !Drive.token()) { t = pending() ? `${pending()} added picture${pending() === 1 ? ' is' : 's are'} only on this device until you connect Google Drive.` : `${pics(moving())} will move in Google Drive too once you connect.`; btn.hidden = false; btn.textContent = 'Connect'; btn.onclick = () => Drive.connect().then(afterConnect).catch(e => toast(e.message)); }
     else if (!t && (aiErr || n)) { t = (aiErr || 'Some pictures have no suggested tags yet.') + (n ? ` ${n} left.` : ''); btn.hidden = false; btn.textContent = 'Suggest tags'; btn.onclick = () => analyze(true); }
     $('rf-stat').hidden = !t; $('rf-stattxt').textContent = t; $('rf-ring').hidden = !prog || !!msg;
     if (prog) $('rf-bar').style.width = prog.i / prog.n * 100 + '%';
@@ -865,17 +977,19 @@ const Refs = (() => {
     $('rf-reset').hidden = !files.some(f => drawn(f.id));
     $('rf-select').textContent = selecting ? 'Cancel' : 'Select';
     for (const id of sel) if (!files.some(f => f.id === id)) sel.delete(id);
-    $('rf-seln').textContent = `${sel.size} selected`; ['rf-seltag', 'rf-selok', 'rf-seldraw'].forEach(x => $(x).disabled = !sel.size);
+    $('rf-seln').textContent = `${sel.size} selected`; ['rf-selmove', 'rf-seltag', 'rf-selok', 'rf-seldraw'].forEach(x => $(x).disabled = !sel.size);
     $('rf-seldel').hidden = !sel.size || [...sel].some(id => !ups.has(id));
     $('rf-selall').textContent = list.length && list.every(f => sel.has(f.id)) ? 'Select none' : 'Select all';
-    const page = list.slice(0, shown), g = $('rf-grid'), key = page.map(f => f.id).join() + selecting;
-    $('rf-more').hidden = list.length <= shown;
-    if (!list.length) { g.dataset.key = ''; g.innerHTML = files.length ? '<div class="empty">No pictures match. Clear a filter to see more.</div>' : listed ? '<div class="empty">No pictures yet. Upload some here, or add them to your Google Drive folder and tap Check for new.</div>' : ''; return; }
-    if (g.dataset.key !== key || !g._k || g._k !== key) {
-      g._k = g.dataset.key = key;
-      g.innerHTML = page.map(f => `<div class="rf" data-id="${esc(f.id)}"><button class="pic"><img alt="${esc(f.name)}"></button><span class="new">Review</span>${selecting ? '<span class="pick"><svg><use href="#i-check"/></svg></span>' : '<button class="heart"><svg><use href="#i-heart"/></svg></button>'}<span class="cap"></span></div>`).join('');
-      fill(g, page);
-      g.querySelectorAll('.rf').forEach(el => { const id = el.dataset.id;
+    const page = list.slice(0, shown), g = $('rf-grid'), shut = closed.has('pics');
+    g.hidden = shut; $('rf-fpics').setAttribute('aria-expanded', !shut); $('rf-more').hidden = shut || list.length <= shown;
+    watchMore(); if (shut) return;
+    if (!list.length) { g._ids = null; g.innerHTML = files.length ? '<div class="empty">No pictures match. Clear a filter to see more.</div>' : listed ? '<div class="empty">No pictures yet. Upload some here, or add them to your Google Drive folder and tap Check for new.</div>' : ''; return; }
+    const old = g._sel === selecting && g._ids || [], more = old.length && old.length <= page.length && old.every((id, i) => page[i].id === id);
+    if (!more || old.length < page.length) { // when scrolling adds pictures, the ones already there stay as they are
+      const add = more ? page.slice(old.length) : page; g._sel = selecting; g._ids = page.map(f => f.id); if (!more) g.innerHTML = '';
+      g.insertAdjacentHTML('beforeend', add.map(f => `<div class="rf" ${DRAG} data-id="${esc(f.id)}"><button class="pic"><img alt="${esc(f.name)}" draggable="false"></button><span class="new">Review</span>${selecting ? '<span class="pick"><svg><use href="#i-check"/></svg></span>' : '<button class="heart"><svg><use href="#i-heart"/></svg></button>'}<span class="cap"></span></div>`).join(''));
+      const els = [...g.children].slice(-add.length); fill(els, add);
+      els.forEach(el => { const id = el.dataset.id;
         el.querySelector('.pic').onclick = () => { if (!selecting) return openRef(id); sel.has(id) ? sel.delete(id) : sel.add(id); draw(); };
         const h = el.querySelector('.heart'); if (h) h.onclick = () => { setFav(id, !rec(id).f); draw(); };
       });
@@ -886,6 +1000,14 @@ const Refs = (() => {
       if (selecting) el.querySelector('.pic').setAttribute('aria-pressed', sel.has(id));
       if (h) { h.setAttribute('aria-pressed', !!r.f); h.setAttribute('aria-label', r.f ? 'Remove from favorites' : 'Add to favorites'); } });
   }
+  /* Shows more pictures when the end of the list comes near. Watching again after each draw reports right away
+     if the end is still in reach, so it goes on until the screen is full. */
+  const moreIO = 'IntersectionObserver' in window ? new IntersectionObserver(es => { if (es[es.length - 1].isIntersecting) { shown += 60; draw(); } }, {rootMargin: '900px'}) : null;
+  function watchMore() {
+    const el = $('rf-more'); if (!moreIO) { if (!el.hidden) { shown = Infinity; setTimeout(draw); } return; }
+    moreIO.unobserve(el); if (!el.hidden) moreIO.observe(el);
+  }
+  function fold(k) { closed.has(k) ? closed.delete(k) : closed.add(k); set(K.closed, [...closed].join()); draw(); }
   function seg2() {
     const x = $('rf-show').scrollLeft;
     $('rf-show').innerHTML = SHOW.map(([v, l]) => `<button data-v="${v}">${l}</button>`).join('');
@@ -924,7 +1046,8 @@ const Refs = (() => {
   $('rf-change').onclick = () => { editing = true; $('rf-folder').value = get(K.folder); $('rf-key').value = get(K.key); draw(); window.scrollTo(0, 0); };
   $('rf-refresh').onclick = async () => { await Promise.all([refresh(configured()), syncUps()]); analyze(); findDupes().catch(() => {}); };
   $('rf-tags').onclick = manage;
-  $('rf-select').onclick = () => { selecting = !selecting; sel.clear(); draw(); };
+  $('rf-select').onclick = () => { selecting = !selecting; sel.clear(); selecting && closed.has('pics') ? fold('pics') : draw(); };
+  $('rf-selmove').onclick = () => openMove({ids: [...sel]});
   $('rf-selall').onclick = () => { const l = filtered(), all = l.every(f => sel.has(f.id)); l.forEach(f => all ? sel.delete(f.id) : sel.add(f.id)); draw(); };
   $('rf-seltag').onclick = () => { const ids = [...sel]; sheet(`Tags for ${ids.length} picture${ids.length === 1 ? '' : 's'}`, '<div id="bt" class="narrow"></div>'); tagEditor($('bt'), ids); };
   $('rf-selok').onclick = () => { setReviewed([...sel]); toast(`${sel.size} marked as reviewed`); selecting = false; sel.clear(); draw(); };
@@ -938,7 +1061,7 @@ const Refs = (() => {
   $('rf-finddup').onclick = $('rf-dupbtn').onclick = openDupes;
   $('rf-unhide').onclick = unhide;
   $('rf-draw').onclick = () => setup(filtered().map(f => f.id));
-  $('rf-more').onclick = () => { shown += 60; draw(); };
+  $('rf-fdirs').onclick = () => fold('dirs'); $('rf-fpics').onclick = () => fold('pics');
 
   async function start() { // on app open: look for new pictures, take in changes from other devices, then tag
     await init(); draw();

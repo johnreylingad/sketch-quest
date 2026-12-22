@@ -549,7 +549,8 @@ async function dropped(dt) {
   const target = () => ['scanner', 'viewer', 'sheet', 'modal'].every(id => $(id).hidden) && DROPS[view];
   const has = (e, t) => !inside && e.dataTransfer && [...e.dataTransfer.types].includes(t);
   document.addEventListener('dragstart', () => { inside = true; });
-  document.addEventListener('dragend', () => { inside = false; });
+  // dragend goes missing when the page redraws the picture mid-drag, but pointer moves only come back after the drag
+  for (const t of ['dragend', 'pointermove']) document.addEventListener(t, () => { inside = false; });
   document.addEventListener('dragover', e => {
     if (!has(e, 'Files')) return;
     e.preventDefault(); const d = target(); // elsewhere a dropped file would replace the app with the picture
