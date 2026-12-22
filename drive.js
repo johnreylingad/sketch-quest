@@ -2,15 +2,15 @@
    Scope drive.file: the app can only see files and folders it created itself. */
 const Drive = (() => {
   const SCOPE = 'https://www.googleapis.com/auth/drive.file';
-  const FOLDER = 'Sketch Quest';
-  const K = {cid: 'sq.drive.cid', tok: 'sq.drive.tok', folder: 'sq.drive.folder', email: 'sq.drive.on'};
+  const FOLDER = 'Sketch Quest', SKETCHES = 'Sketches'; // drawings go in Sketch Quest/Sketches
+  const K = {cid: 'sq.drive.cid', tok: 'sq.drive.tok', folder: 'sq.drive.folder', sketches: 'sq.drive.sketches', email: 'sq.drive.on'};
   let client = null, gisLoading = null, pending = null;
 
   const get = k => { try { return localStorage.getItem(k); } catch (e) { return null; } };
   const set = (k, v) => { try { v == null ? localStorage.removeItem(k) : localStorage.setItem(k, v); } catch (e) {} };
 
   const clientId = () => get(K.cid) || '';
-  const setClientId = id => { set(K.cid, id || null); client = null; set(K.tok, null); set(K.folder, null); };
+  const setClientId = id => { set(K.cid, id || null); client = null; set(K.tok, null); set(K.folder, null); set(K.sketches, null); };
   const wasConnected = () => get(K.email) === '1';
   function token() {
     try { const t = JSON.parse(get(K.tok) || 'null'); if (t && t.exp > Date.now() + 60000) return t.v; } catch (e) {}
@@ -47,7 +47,7 @@ const Drive = (() => {
     return new Promise((res, rej) => { pending = {res, rej}; client.requestAccessToken({prompt: wasConnected() ? '' : 'consent'}); });
   }
   function disconnect() {
-    const t = token(); set(K.tok, null); set(K.email, null); set(K.folder, null);
+    const t = token(); set(K.tok, null); set(K.email, null); set(K.folder, null); set(K.sketches, null);
     if (t && window.google && google.accounts) try { google.accounts.oauth2.revoke(t); } catch (e) {}
   }
 
@@ -60,19 +60,26 @@ const Drive = (() => {
   }
   const q = s => encodeURIComponent(s);
 
-  async function folder() {
-    const cached = get(K.folder);
-    if (cached) {
-      try { const f = await api(`https://www.googleapis.com/drive/v3/files/${cached}?fields=id,trashed`); if (f && !f.trashed) return cached; } catch (e) { if (e.auth) throw e; }
-    }
-    const found = await api(`https://www.googleapis.com/drive/v3/files?q=${q(`name='${FOLDER}' and mimeType='application/vnd.google-apps.folder' and trashed=false`)}&fields=files(id)&spaces=drive`);
-    let id = found.files && found.files[0] && found.files[0].id;
-    if (!id) {
-      const f = await api('https://www.googleapis.com/drive/v3/files?fields=id', {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({name: FOLDER, mimeType: 'application/vnd.google-apps.folder'})});
-      id = f.id;
-    }
-    set(K.folder, id); return id;
+  const FOLDER_TYPE = 'application/vnd.google-apps.folder';
+  /* Finds one of the app's folders, or makes it. Calls at the same time share one search, so it is never made twice. */
+  const finding = {};
+  function findFolder(key, name, parent) {
+    return finding[key] || (finding[key] = (async () => {
+      const cached = get(key);
+      if (cached) {
+        try { const f = await api(`https://www.googleapis.com/drive/v3/files/${cached}?fields=id,trashed`); if (f && !f.trashed) return cached; } catch (e) { if (e.auth) throw e; }
+      }
+      const found = await api(`https://www.googleapis.com/drive/v3/files?q=${q(`name='${name}' and mimeType='${FOLDER_TYPE}' and trashed=false${parent ? ` and '${parent}' in parents` : ''}`)}&orderBy=createdTime&fields=files(id)&spaces=drive`);
+      let id = found.files && found.files[0] && found.files[0].id;
+      if (!id) {
+        const f = await api('https://www.googleapis.com/drive/v3/files?fields=id', {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({name, mimeType: FOLDER_TYPE, ...(parent ? {parents: [parent]} : {})})});
+        id = f.id;
+      }
+      set(key, id); return id;
+    })().finally(() => { delete finding[key]; }));
   }
+  const folder = () => findFolder(K.folder, FOLDER);
+  const sketches = async () => findFolder(K.sketches, SKETCHES, await folder());
 
   async function multipart(meta, blob, method, fileId) {
     const fd = new FormData();
@@ -85,7 +92,7 @@ const Drive = (() => {
   }
 
   async function uploadImage(blob, name, description, props) {
-    const parent = await folder();
+    const parent = await sketches();
     return multipart({name, parents: [parent], description: description || '', appProperties: props || {}}, blob, 'POST');
   }
   /* Every drawing this app has uploaded, from any device, newest first.
@@ -93,10 +100,17 @@ const Drive = (() => {
   async function listImages() {
     const out = []; let page = '';
     do {
-      const r = await api(`https://www.googleapis.com/drive/v3/files?q=${q("mimeType='image/jpeg' and trashed=false")}&spaces=drive&orderBy=${q('createdTime desc')}&pageSize=200&fields=${q('nextPageToken,files(id,name,description,createdTime,appProperties)')}${page ? '&pageToken=' + q(page) : ''}`);
+      const r = await api(`https://www.googleapis.com/drive/v3/files?q=${q("mimeType='image/jpeg' and trashed=false")}&spaces=drive&orderBy=${q('createdTime desc')}&pageSize=200&fields=${q('nextPageToken,files(id,name,description,createdTime,appProperties,parents)')}${page ? '&pageToken=' + q(page) : ''}`);
       out.push(...(r.files || [])); page = r.nextPageToken;
     } while (page);
     return out;
+  }
+  /* Drawings used to be saved straight into Sketch Quest. Moves those into Sketches and leaves any you filed elsewhere. */
+  async function tidy(files) {
+    const root = await folder(), loose = files.filter(f => (f.parents || []).includes(root));
+    if (!loose.length) return;
+    const to = await sketches();
+    for (const f of loose) await api(`https://www.googleapis.com/drive/v3/files/${q(f.id)}?addParents=${q(to)}&removeParents=${q(root)}&fields=id`, {method: 'PATCH'});
   }
   const download = id => api(`https://www.googleapis.com/drive/v3/files/${q(id)}?alt=media`, {}, 'blob');
 
@@ -120,5 +134,5 @@ const Drive = (() => {
   const loadProgress = () => loadJson(PROG);
   const saveProgress = obj => saveJson(PROG, obj);
 
-  return {clientId, setClientId, token, connect, disconnect, wasConnected, uploadImage, listImages, download, loadJson, saveJson, loadProgress, saveProgress};
+  return {clientId, setClientId, token, connect, disconnect, wasConnected, uploadImage, listImages, tidy, download, loadJson, saveJson, loadProgress, saveProgress};
 })();

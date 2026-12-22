@@ -41,7 +41,9 @@ Notes:
 - While the app is in "Testing" mode, Google shows a warning screen ("Google hasn't verified this app"). That's expected for your own app. Click **Continue**.
 - The app only asks for the `drive.file` permission, so it can only see the files and the `Sketch Quest` folder it created, not the rest of your Drive.
 - Google's sign-in lasts about an hour. After that, new scans wait on the device (shown with a cloud icon in the Gallery) until you tap **Connect** or **Upload pending scans** in Settings, or **Check Drive** in the Gallery. Your progress also syncs whenever you're connected.
+- Progress from all your devices is combined automatically, so sessions drawn on the phone and on the PC both count. Timer and sound settings stay separate on each device.
 - While you're connected, the Gallery also brings in drawings you scanned on other devices. Use the same Google account and the same client ID on each one.
+- Drawings are saved in `Sketch Quest/Sketches` in your Drive. The app makes that folder itself. It can't see a folder you make by hand.
 - Deleting a drawing removes it from that device only. It stays on Google Drive and on your other devices, and the Gallery has a link to bring it back.
 
 ## Reference photos setup
