@@ -49,9 +49,11 @@ Notes:
 
 ## Reference photos
 
-The simplest way is **Upload images** on the References page. With Google Drive connected, the pictures are saved in `Sketch Quest/Reference uploads` and show up on your other devices. That folder is private: it isn't shared by link. Deleting one of these pictures in the app removes it from all your devices and puts the Drive copy in the trash.
+The simplest way is **Upload images** on the References page. With Google Drive connected, the pictures are saved in `Sketch Quest/Reference uploads` and show up on your other devices. Drop a folder, or use **Upload a folder** on a PC, and its name is kept. That folder is private: it isn't shared by link. Deleting one of these pictures in the app removes it from all your devices and puts the Drive copy in the trash.
 
 The app can't upload into a folder you made by hand, because it only has access to files it created. Such a folder can still be shown in the same library, as described next.
+
+Each folder shows up as a group at the top of the library, both for uploads and for folders inside your shared Drive folder. Open one to see, filter or draw only its pictures. Folders inside folders work too. Zip files aren't read, so extract them first.
 
 ## Reference photos setup
 

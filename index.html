@@ -180,11 +180,12 @@
     <button class="btn" id="rf-tags">Tags</button>
     <button class="btn" id="rf-refresh">Check for new</button>
     <button class="btn" id="rf-select">Select</button>
+    <button class="btn finepointer" id="rf-updir">Upload a folder</button>
     <button class="btn pri" id="rf-up"><svg><use href="#i-up"/></svg>Upload images</button>
    </div>
   </div>
   <p class="mut mt" id="rf-intro" hidden>Upload reference photos from this device to start your library. They're saved in your own Google Drive once it's connected, and nobody else can see them.</p>
-  <p class="mut small droptip">You can also drag images onto this page.</p>
+  <p class="mut small droptip">You can also drag images or whole folders onto this page.</p>
   <div class="card mt" id="rf-setup" hidden>
    <h3>Connect a shared folder</h3>
    <p class="mut">This is optional, and handy for a big collection. Upload reference photos to a folder in Google Drive and share only that folder by link. The app then shows its pictures here. The key and the link are saved on this device only.</p>
@@ -196,6 +197,8 @@
   <div id="rf-main" hidden>
    <p class="mut" id="rf-info"></p>
    <div class="rfstat" id="rf-stat" hidden><span id="rf-stattxt"></span><button class="btn" id="rf-statbtn" hidden></button><div class="ring" id="rf-ring" hidden><i id="rf-bar"></i></div></div>
+   <div id="rf-path" class="crumbs" hidden></div>
+   <div id="rf-dirs" class="dirs" role="group" aria-label="Folders" hidden></div>
    <input id="rf-q" type="search" placeholder="Search tags or file names" aria-label="Search references">
    <button class="btn" id="rf-find" hidden></button>
    <div class="seg" id="rf-show" role="group" aria-label="Show"></div>
@@ -338,6 +341,7 @@
 </div>
 <input type="file" id="sc-file" accept="image/*" capture="environment" hidden>
 <input type="file" id="up-file" accept="image/*" multiple hidden>
+<input type="file" id="up-dir" webkitdirectory multiple hidden>
 <div class="drop" id="drop" hidden><b id="drop-t"></b></div>
 
 <!-- viewer -->
