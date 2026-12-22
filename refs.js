@@ -45,18 +45,28 @@ const Refs = (() => {
   const keep = ({blob, ...u}) => ups.set(u.id, u);
 
   /* recs: what you did with each picture. {id, g: tag ids, r: reviewed, t: time of last tag edit,
-     f: favorite, ft: its time, c: {device: times drawn}, l: last drawn}. Counts are kept per device
+     f: favorite, ft: its time, h: id of the copy shown instead of this one, ht: its time, c: {device: times drawn}, l: last drawn}. Counts are kept per device
      so that two devices drawing the same picture add up instead of overwriting each other. */
   const recs = new Map(), vecs = new Map(), tags = new Map(), thumbUrl = new Map();
   /* Drawn counts from before `resetAt` no longer count, on any device. */
   let resetAt = 0;
   const presets = new Map(); // your own: {id, name, steps: [[pictures, seconds]], f: filters or null, t: time of last edit, del}
+  let names = {}; // folder names that differ from Drive's: {path: {n: name, t: time}}
+  const apart = new Set(), sigs = new Map(); // pairs you said are different pictures; what each picture looks like
   let files = [], shared = [], ready = null, listed = false, loadErr = '';
   function combine() { // files: everything in the library, newest first
     const onDrive = new Set([...ups.values()].map(u => u.driveId));
-    files = [...[...ups.values()].map(u => ({id: u.id, name: u.name, at: new Date(u.ts).toISOString(), link: '', dir: u.dir || '', up: true})), ...shared.filter(f => !onDrive.has(f.id))].sort((a, b) => a.at < b.at ? 1 : -1);
+    const l = [...[...ups.values()].map(u => ({id: u.id, name: u.name, at: new Date(u.ts).toISOString(), link: '', dir: u.dir || '', sha: u.sha || '', up: true})), ...shared.filter(f => !onDrive.has(f.id))], ids = new Set(l.map(f => f.id));
+    files = l.filter(f => !standIn(f.id, ids)).sort((a, b) => a.at < b.at ? 1 : -1); hiddenN = l.length - files.length;
   }
-  const blank = id => ({id, g: [], r: 0, t: 0, f: 0, ft: 0, c: {}, l: 0});
+  let hiddenN = 0;
+  /* Whether another copy stands in for this picture. If that copy is gone, this one shows again. */
+  function standIn(id, ids) {
+    const seen = [id]; let x = rec(id).h;
+    while (x && ids.has(x)) { const i = seen.indexOf(x); if (i >= 0) return id !== seen.slice(i).sort()[0]; seen.push(x); x = rec(x).h; }
+    return seen.length > 1;
+  }
+  const blank = id => ({id, g: [], r: 0, t: 0, f: 0, ft: 0, h: '', ht: 0, c: {}, l: 0});
   const rec = id => { let r = recs.get(id); if (!r) recs.set(id, r = blank(id)); return r; };
   const drawn = id => Object.values(rec(id).c).reduce((a, b) => a + b, 0);
   const liveTags = () => [...tags.values()].filter(t => !t.del);
@@ -68,12 +78,13 @@ const Refs = (() => {
     return ready || (ready = (async () => {
       for (const t of REF_TAGS) tags.set(t.id, {id: t.id, name: t.name, group: t.group, t: 0, del: 0});
       try {
-        for (const r of await db.all('recs')) recs.set(r.id, r);
+        for (const r of await db.all('recs')) recs.set(r.id, {...blank(r.id), ...r});
         for (const v of await db.all('vecs')) if (v.m === REF_MODEL) vecs.set(v.id, v.v);
         for (const t of await db.all('tags')) tags.set(t.id, t);
         const f = await db.get('kv', 'files'); if (f && f.folder === get(K.folder)) shared = f.v;
         resetAt = ((await db.get('kv', 'reset')) || {}).v || 0;
         for (const p of ((await db.get('kv', 'presets')) || {}).v || []) presets.set(p.id, p);
+        names = ((await db.get('kv', 'names')) || {}).v || {}; ((await db.get('kv', 'apart')) || {v: []}).v.forEach(x => apart.add(x));
         (await upDb.all()).forEach(keep);
       } catch (e) { loadErr = 'This browser is blocking storage, so tags and counts can\'t be saved here.'; }
       combine();
@@ -133,10 +144,10 @@ const Refs = (() => {
       const [id, path] = todo.shift(); let page = '';
       do {
         const q = encodeURIComponent(`'${id}' in parents and trashed=false`);
-        const r = await (await gget(`${API}?q=${q}&pageSize=1000&fields=nextPageToken,files(id,name,mimeType,createdTime,thumbnailLink)&key=${encodeURIComponent(key)}${page ? '&pageToken=' + encodeURIComponent(page) : ''}`)).json();
+        const r = await (await gget(`${API}?q=${q}&pageSize=1000&fields=nextPageToken,files(id,name,mimeType,createdTime,thumbnailLink,sha256Checksum)&key=${encodeURIComponent(key)}${page ? '&pageToken=' + encodeURIComponent(page) : ''}`)).json();
         for (const x of r.files || []) {
           if (x.mimeType === 'application/vnd.google-apps.folder') { if (path.length < 6 && x.name !== '__MACOSX' && !seen.has(x.id)) { seen.add(x.id); todo.push([x.id, [...path, x.name.replace(/\//g, '-')]]); } }
-          else if (/^image\//.test(x.mimeType) && !x.name.startsWith('._') && !seen.has(x.id)) { seen.add(x.id); out.push({id: x.id, name: x.name, dir: path.join('/'), at: x.createdTime, link: /^https:\/\//.test(x.thumbnailLink || '') ? x.thumbnailLink : ''}); }
+          else if (/^image\//.test(x.mimeType) && !x.name.startsWith('._') && !seen.has(x.id)) { seen.add(x.id); out.push({id: x.id, name: x.name, dir: path.join('/'), sha: x.sha256Checksum || '', at: x.createdTime, link: /^https:\/\//.test(x.thumbnailLink || '') ? x.thumbnailLink : ''}); }
         }
         page = r.nextPageToken || '';
       } while (page);
@@ -257,26 +268,34 @@ const Refs = (() => {
       i++; if (i % 12 === 0) draw();
     }
     working = false; prog = null; draw(); syncSoon();
+    findDupes().catch(() => {}); // previews are here now, also for the shared folder
     if (more) { more = false; if (!aiErr) analyze(); } // pictures were added in the meantime
   }
 
   /* ---------- pictures added in the app ---------- */
+  const moving = () => [...ups.values()].filter(u => u.move && u.driveId).length;
   const pending = () => [...ups.values()].filter(u => !u.driveId).length;
-  async function add(list) {
-    await init(); const base = dir; let moved = 0;
+  const sha = async f => [...new Uint8Array(await crypto.subtle.digest('SHA-256', await f.arrayBuffer()))].map(b => b.toString(16).padStart(2, '0')).join('');
+  /* `anyway` holds files to add even though they look like a picture you have: file -> that picture's id. */
+  async function add(list, base = dir, anyway = new Map()) {
+    await init(); let moved = 0; const alike = [];
+    status('Getting ready…'); await learn(); status('');
     const into = f => [base, dirOf(f)].filter(Boolean).join('/');
-    const n = await addFiles(list, async () => new Set([...ups.values()].map(u => u.src).filter(Boolean)), async (f, s, src) => {
-      const u = {id: 'u' + Date.now().toString(36) + Math.random().toString(36).slice(2, 8), name: plainName(f) || 'Reference', ts: Date.now(), blob: s.blob, dir: into(f), driveId: '', src};
-      await upDb.put(u); keep(u); await keepThumb(u.id, s.canvas);
-    }, status, async (src, f) => { // added loose before, and now again with its folder
-      const old = [...ups.values()].find(u => u.src === src); if (!old || old.dir || !into(f)) return;
-      const u = await upDb.get(old.id); if (!u) return; u.dir = into(f); u.move = 1; await upDb.put(u); keep(u); moved++;
-    });
+    const n = await addFiles(list, async () => new Set([...[...ups.values()].flatMap(u => [u.src, u.sha]), ...shared.map(x => x.sha)].filter(Boolean)), async (f, s, src, hash) => {
+      const twin = anyway.has(f) ? '' : await twinOf(s.canvas); if (twin) { alike.push([f, twin]); return false; }
+      const u = {id: 'u' + Date.now().toString(36) + Math.random().toString(36).slice(2, 8), name: plainName(f) || 'Reference', ts: Date.now(), blob: s.blob, dir: into(f), driveId: '', src, sha: hash || ''};
+      await upDb.put(u); keep(u); await keepThumb(u.id, s.canvas); setSig(u.id, RefSame.sig(s.canvas));
+      if (anyway.has(f)) keepApart([u.id, anyway.get(f)]);
+    }, status, async (keys, f) => { // added loose before, and now again with its folder
+      const old = [...ups.values()].find(u => keys.includes(u.src) || keys.includes(u.sha)); if (!old || old.dir || !into(f)) return;
+      await patch(old.id, u => { u.dir = into(f); u.move = 1; }); moved++;
+    }, sha);
+    if (alike.length) showAlike(alike, base);
     if (!n && !moved) return;
     editing = false; combine(); draw(); syncUps(); analyze();
   }
   const gone = new Set(); // deleted during this visit, so a sync already under way doesn't bring them back
-  async function drop(id) { gone.add(id); await upDb.del(id); ups.delete(id); thumbUrl.delete(id); db.del('thumbs', id).catch(() => {}); }
+  async function drop(id) { gone.add(id); await upDb.del(id); ups.delete(id); thumbUrl.delete(id); db.del('thumbs', id).catch(() => {}); sigs.delete(id); db.del('kv', 'sig:' + id).catch(() => {}); }
   let upBusy = null, upAgain = false, upErr = '';
   /* Sends new pictures to Drive, and takes in what was added or deleted on other devices. */
   function syncUps() {
@@ -287,32 +306,35 @@ const Refs = (() => {
   async function doSyncUps() {
     await init(); let got = 0; const made = new Map();
     try {
-      const todo = new Map();
+      const todo = new Map(), moves = [];
       for (const f of await Drive.listRefs()) {
         const id = (f.appProperties || {}).sq, mine = ups.get(id); if (!id) continue;
         if (f.trashed) { if (mine && mine.driveId === f.id) await drop(id); }
         else if (!mine) { if (!gone.has(id)) todo.set(id, f); }
         else if (!mine.driveId) await linkUp(id, f.id); // uploaded before, but the answer got lost
-        else if (mine.driveId === f.id && mine.move) { const d = mine.dir; await Drive.moveRef(f, d, made); await patch(id, u => { if (u.dir === d) u.move = 0; }); }
+        else if (mine.driveId === f.id && mine.move) moves.push([id, f]);
         else if (mine.driveId === f.id && (f.description || '') !== (mine.dir || '')) await patch(id, u => { u.dir = f.description || ''; });
       }
+      const move1 = async ([id, f]) => { const u = ups.get(id); if (!u) return; const d = u.dir || ''; await Drive.moveRef(f, d, made); await patch(id, x => { if ((x.dir || '') === d) x.move = 0; }); };
+      while (moves.length) { await Promise.all(moves.splice(0, 4).map(move1)); paintInfo(); }
       for (const [id, f] of todo) {
         const blob = await Drive.download(f.id); if (gone.has(id)) continue;
-        const u = {id, name: f.name.replace(/\.jpg$/, ''), ts: Date.parse(f.createdTime) || Date.now(), blob, dir: f.description || '', driveId: f.id};
+        const u = {id, name: f.name.replace(/\.jpg$/, ''), ts: Date.parse(f.createdTime) || Date.now(), blob, dir: f.description || '', sha: f.appProperties.sha || '', driveId: f.id};
         await upDb.put(u); keep(u); try { await keepThumb(id, await decode(blob)); } catch (e) {}
         if (++got % 12 === 0) { combine(); draw(); }
       }
       for (const u of [...ups.values()].filter(x => !x.driveId)) {
         const full = await upDb.get(u.id); if (!full) continue;
-        const f = await Drive.uploadRef(full.blob, u.name + '.jpg', u.id, u.dir || '', made);
+        const f = await Drive.uploadRef(full.blob, u.name + '.jpg', u.id, full.dir || '', made, u.sha);
         if (ups.has(u.id)) await linkUp(u.id, f.id); else await Drive.trash(f.id); // deleted during the upload
         paintInfo();
       }
       upErr = '';
     } catch (e) { upErr = e.auth ? '' : e.message === 'Failed to fetch' ? 'Could not reach Google Drive.' : e.message; }
-    combine(); if (got) analyze();
+    combine(); if (got) { analyze(); findDupes().catch(() => {}); }
   }
-  async function patch(id, change) { const u = await upDb.get(id); if (!u) return; change(u); await upDb.put(u); keep(u); }
+  let patching = Promise.resolve(); // one at a time, so two changes to a picture don't undo each other
+  const patch = (id, change) => { const p = patching.then(async () => { const u = await upDb.get(id); if (!u || !ups.has(id)) return; change(u); await upDb.put(u); keep(u); }); patching = p.catch(() => {}); return p; };
   const linkUp = (id, driveId) => patch(id, u => { u.driveId = driveId; });
   function removeUps(ids, then) {
     const n = ids.length, onDrive = ids.some(id => (ups.get(id) || {}).driveId);
@@ -329,18 +351,18 @@ const Refs = (() => {
   /* ---------- sync through the app's own files in Drive ---------- */
   let vecsDirty = false, syncT = null, syncing = false, again = false, syncErr = '';
   function mergeRec(a, b) {
-    const tag = b.t > a.t ? b : a, fav = b.ft > a.ft ? b : a, c = {...a.c};
+    const tag = b.t > a.t ? b : a, fav = b.ft > a.ft ? b : a, hid = (b.ht || 0) > (a.ht || 0) ? b : a, c = {...a.c};
     for (const d in b.c) c[d] = Math.max(c[d] || 0, b.c[d]);
-    return {id: a.id, g: [...tag.g], r: tag.r, t: tag.t, f: fav.f, ft: fav.ft, c, l: Math.max(a.l, b.l)};
+    return {id: a.id, g: [...tag.g], r: tag.r, t: tag.t, f: fav.f, ft: fav.ft, h: hid.h || '', ht: hid.ht || 0, c, l: Math.max(a.l, b.l)};
   }
   function clean(id, r) { // a synced file could be damaged, so only take what has the right shape
     const n = x => Number.isFinite(x) ? x : 0, c = {};
     if (!r || typeof r !== 'object') return null;
     for (const d in r.c || {}) if (n(r.c[d]) > 0) c[d] = r.c[d];
-    return {id, g: Array.isArray(r.g) ? r.g.filter(x => typeof x === 'string') : [], r: r.r ? 1 : 0, t: n(r.t), f: r.f ? 1 : 0, ft: n(r.ft), c, l: n(r.l)};
+    return {id, g: Array.isArray(r.g) ? r.g.filter(x => typeof x === 'string') : [], r: r.r ? 1 : 0, t: n(r.t), f: r.f ? 1 : 0, ft: n(r.ft), h: typeof r.h === 'string' ? r.h : '', ht: n(r.ht), c, l: n(r.l)};
   }
   const stable = o => JSON.stringify(o, (k, v) => v && typeof v === 'object' && !Array.isArray(v) ? Object.fromEntries(Object.entries(v).sort(([a], [b]) => a < b ? -1 : 1)) : v);
-  const snapshot = () => ({v: 1, reset: resetAt, presets: [...presets.values()], recs: Object.fromEntries([...recs.values()].filter(r => r.t || r.ft || r.l).map(({id, ...r}) => [id, r])), tags: [...tags.values()].filter(t => t.t)});
+  const snapshot = () => ({v: 1, reset: resetAt, presets: [...presets.values()], names, apart: [...apart].sort(), recs: Object.fromEntries([...recs.values()].filter(r => r.t || r.ft || r.l || r.ht).map(({id, ...r}) => [id, r])), tags: [...tags.values()].filter(t => t.t)});
   function syncSoon() { if (!Drive.token()) return; clearTimeout(syncT); syncT = setTimeout(sync, 5000); }
   async function sync() {
     await init();
@@ -361,8 +383,12 @@ const Refs = (() => {
       let newer = false;
       for (const x of far && Array.isArray(far.presets) ? far.presets : []) { const p = cleanPreset(x), a = p && presets.get(p.id); if (p && (!a || p.t > a.t)) { presets.set(p.id, p); newer = true; } }
       if (newer) await db.put('kv', {id: 'presets', v: [...presets.values()]});
+      for (const d in far && far.names && typeof far.names === 'object' ? far.names : {}) { const x = far.names[d]; if (x && typeof x.n === 'string' && x.t > ((names[d] || {}).t || 0)) { names[d] = {n: x.n.slice(0, 80), t: +x.t || 1}; await db.put('kv', {id: 'names', v: names}); } }
+      const pairs = (far && Array.isArray(far.apart) ? far.apart : []).filter(x => typeof x === 'string' && !apart.has(x));
+      if (pairs.length) { pairs.forEach(x => apart.add(x)); await db.put('kv', {id: 'apart', v: [...apart]}); }
+      combine(); // a copy may have been hidden on another device
       const mine = snapshot();
-      if (stable(mine) !== stable(far) && (far || Object.keys(mine.recs).length || mine.tags.length)) await Drive.saveJson(DATA, mine);
+      if (stable(mine) !== stable(far) && (far || Object.keys(mine.recs).length || mine.tags.length || presets.size || apart.size || Object.keys(names).length)) await Drive.saveJson(DATA, mine);
       // the picture vectors are bigger and never change, so they have their own file
       if (vecsDirty || waiting().length) {
         const fv = await Drive.loadJson(VECS), add = []; const theirs = fv && fv.m === REF_MODEL && fv.v ? fv.v : {};
@@ -461,7 +487,7 @@ const Refs = (() => {
     const next = i >= 0 ? list[i + 1] : null, prev = i > 0 ? list[i - 1] : null, r = rec(id), n = drawn(id);
     sheet(f.name, `<div class="rfv"><div><div class="big1"><img alt="${esc(f.name)}"></div></div><div>
       <p><b>${n ? `Drawn ${n}\u00d7` : 'Never drawn'}</b>${n ? `<span class="mut">, last ${ago(r.l)}</span>` : ''}</p>
-      ${f.dir ? `<p class="mut small">Folder: ${esc(f.dir.split('/').map(dirName).join(' / '))}</p>` : ''}
+      ${f.dir ? `<p class="mut small">Folder: ${esc(dirNames(f.dir).join(' / '))}</p>` : ''}
       <div class="row"><button class="btn" id="rv-fav" aria-pressed="${!!r.f}"></button><button class="btn" id="rv-draw">Draw this</button></div>
       <div id="rv-tags"></div></div></div>`,
       `<button class="btn" id="rv-prev" ${prev ? '' : 'disabled'}>Previous</button><button class="btn" id="rv-next" ${next ? '' : 'disabled'}>Next</button>${f.up ? '<button class="btn" id="rv-del">Delete</button>' : ''}${r.r ? '' : '<button class="btn pri" id="rv-ok">Tags look right</button>'}`);
@@ -597,7 +623,8 @@ const Refs = (() => {
   const within = (f, d) => !d || f.dir === d || (f.dir || '').startsWith(d + '/');
   const lastPart = d => d.slice(d.lastIndexOf('/') + 1);
   /* Tidies names of downloaded packs, like "UTF-8''Expressions_RachelBradley". */
-  const dirName = d => { let s = lastPart(d); if (/^UTF-8''/i.test(s)) { s = s.slice(7); try { s = decodeURIComponent(s); } catch (e) {} } return s.replace(/_+/g, ' ').trim() || lastPart(d); };
+  const dirName = d => { if ((names[d] || {}).n) return names[d].n; let s = lastPart(d); if (/^UTF-8''/i.test(s)) { s = s.slice(7); try { s = decodeURIComponent(s); } catch (e) {} } return s.replace(/_+/g, ' ').trim() || lastPart(d); };
+  const dirNames = d => d ? d.split('/').map((p, i, a) => dirName(a.slice(0, i + 1).join('/'))) : [];
   const place = () => dir ? `"${dirName(dir)}"` : 'References';
   /* The folders directly inside d, each with everything below it. */
   function subDirs(d) {
@@ -611,11 +638,12 @@ const Refs = (() => {
   function goDir(d) { dir = d; shown = 60; sel.clear(); draw(); }
   function drawDirs() {
     if (dir && listed && !files.some(f => within(f, dir))) dir = '';
-    const l = subDirs(dir), parts = dir ? dir.split('/') : [], box = $('rf-dirs'), key = JSON.stringify([dir, l.map(([d, x]) => [d, x.length, x[0].id])]);
+    const l = subDirs(dir), parts = dir ? dir.split('/') : [], box = $('rf-dirs'), key = JSON.stringify([dir, l.map(([d, x]) => [d, dirName(d), x.length, x[0].id])]);
     $('rf-path').hidden = !dir; box.hidden = !l.length;
     $('rf-path').innerHTML = [['', 'All folders'], ...parts.map((p, i) => { const d = parts.slice(0, i + 1).join('/'); return [d, dirName(d)]; })]
-      .map(([d, n]) => d === dir ? `<span>${esc(n)}</span>` : `<button class="link" data-d="${esc(d)}">${esc(n)}</button><span class="mut">/</span>`).join('');
-    $('rf-path').querySelectorAll('button').forEach(b => b.onclick = () => goDir(b.dataset.d));
+      .map(([d, n]) => d === dir ? `<span>${esc(n)}</span>` : `<button class="link" data-d="${esc(d)}">${esc(n)}</button><span class="mut">/</span>`).join('') + (dir ? '<button class="btn" id="rf-rename">Rename</button>' : '');
+    if (dir) $('rf-rename').onclick = () => renameDir(dir);
+    $('rf-path').querySelectorAll('.link').forEach(b => b.onclick = () => goDir(b.dataset.d));
     if (box._k === key) return; box._k = key;
     box.innerHTML = l.map(([d, x]) => `<button class="fd" data-d="${esc(d)}" data-id="${esc(x[0].id)}" title="${esc(dirName(d))}"><img alt=""><span><b>${esc(dirName(d))}</b><small>${x.length} picture${x.length === 1 ? '' : 's'}</small></span></button>`).join('');
     fill(box, l.map(([, x]) => x[0]));
@@ -627,7 +655,7 @@ const Refs = (() => {
       if (!within(f, dir)) return false;
       const g = rec(f.id).g; for (const t of inc) if (!g.includes(t)) return false; for (const t of exc) if (g.includes(t)) return false;
       if (!test(f.id)) return false; if (!words.length) return true;
-      const hay = (f.name + ' ' + (f.dir || '').split('/').map(dirName).join(' ')).toLowerCase() + ' ' + g.map(t => tags.get(t)).filter(t => t && !t.del).map(t => t.name.toLowerCase()).join(' ');
+      const hay = (f.name + ' ' + dirNames(f.dir).join(' ')).toLowerCase() + ' ' + g.map(t => tags.get(t)).filter(t => t && !t.del).map(t => t.name.toLowerCase()).join(' ');
       return words.every(w => hay.includes(w));
     });
   }
@@ -639,6 +667,165 @@ const Refs = (() => {
     const io = new IntersectionObserver(es => es.forEach(e => { if (e.isIntersecting) { io.unobserve(e.target); go(e.target); } }), {rootMargin: '300px'});
     els.forEach(e => io.observe(e));
   }
+  /* ---------- renaming a folder ---------- */
+  function renameDir(d) {
+    const inside = files.filter(f => within(f, d)), fixed = shared.some(f => within(f, d)), was = dirName(d), up = d.slice(0, d.length - lastPart(d).length);
+    sheet('Rename folder', `<form class="narrow" id="rn-f"><label class="fld">Name <input id="rn" maxlength="80" autocomplete="off"></label>
+      <p class="mut mt">${fixed ? 'This folder has pictures from your shared Google Drive folder, which the app can only read. The new name shows in Sketch Quest on all your devices, and the folder in Google Drive keeps its old name. To change it there too, rename it in Google Drive.' : Drive.clientId() && !TEST.on ? 'The folder in Google Drive is renamed too, and your other devices follow.' : 'The name changes on this device.'}</p></form>`, '<button class="btn pri" id="rn-go">Rename</button>');
+    $('rn').value = was; $('rn').focus(); $('rn').select();
+    const go = async () => {
+      const v = $('rn').value.replace(/[\/\\]/g, '-').trim().replace(/\s+/g, ' '), to = up + v; if (!v) return toast('Type a name');
+      if (v === was) return closeSheet();
+      const other = [...new Set([...ups.values(), ...shared].map(f => f.dir || '').filter(x => x.startsWith(up) && x !== up).map(x => up + x.slice(up.length).split('/')[0]))].find(x => x !== d && (x === to || dirName(x).toLowerCase() === v.toLowerCase()));
+      const done = text => { followDir(d, fixed ? d : other || to); closeSheet(); toast(text); };
+      if (fixed) { if (other) return toast(`You already have a folder called "${dirName(other)}"`); setName(d, v); syncSoon(); return done('Renamed in Sketch Quest'); }
+      const move = async target => {
+        const b = $('rn-go'); if (b) b.disabled = true;
+        try {
+          if (!TEST.on && [...ups.values()].some(u => within(u, d) && u.driveId)) { if (!Drive.token()) await Drive.connect(); if (!other) await Drive.renameRefDir(d, target); }
+          const ids = [...ups.values()].filter(u => within(u, d)).map(u => u.id);
+          for (const id of ids) await patch(id, u => { u.dir = target + u.dir.slice(d.length); u.move = 1; });
+          for (const x of Object.keys(names)) if (names[x].n && (x === d || x.startsWith(d + '/'))) setName(x, '');
+          if (!other && (names[target] || {}).n) setName(target, '');
+          combine(); done(other ? 'Folders combined' : 'Renamed'); syncUps(); syncSoon();
+        } catch (e) { if (b) b.disabled = false; toast(e.message); }
+      };
+      if (other) ask(`Combine with "${dirName(other)}"?`, `You already have a folder with that name. The ${inside.length} picture${inside.length === 1 ? '' : 's'} from "${was}" would move into it.`, () => move(other), 'Combine');
+      else move(to);
+    };
+    $('rn-go').onclick = go; $('rn-f').onsubmit = e => { e.preventDefault(); go(); };
+  }
+  function setName(d, n) { names[d] = {n, t: Date.now()}; db.put('kv', {id: 'names', v: names}).catch(() => {}); }
+  function followDir(from, to) { // the open folder and presets keep pointing at the renamed folder
+    if (from === to) return; const fix = x => x === from || x.startsWith(from + '/') ? to + x.slice(from.length) : x;
+    dir = fix(dir); for (const p of presets.values()) if (!p.del && p.f && p.f.dir && fix(p.f.dir) !== p.f.dir) savePreset({...p, f: {...p.f, dir: fix(p.f.dir)}});
+  }
+
+  /* ---------- duplicates ---------- */
+  const setSig = (id, s) => { sigs.set(id, s); db.put('kv', {id: 'sig:' + id, s}).catch(() => {}); };
+  const pair = (a, b) => [a, b].sort().join('|');
+  function keepApart(ids) { ids.forEach((a, i) => ids.slice(i + 1).forEach(b => apart.add(pair(a, b)))); db.put('kv', {id: 'apart', v: [...apart]}).catch(() => {}); syncSoon(); }
+  const smallOf = async id => { const t = await db.get('thumbs', id).catch(() => null); return t ? decode(t.blob) : null; };
+  /* Makes the summaries that are missing. Only looks at previews saved on this device, unless `all` is set. */
+  async function learn(all, tell) {
+    const todo = files.filter(f => !sigs.has(f.id)); let missed = 0;
+    for (const [i, f] of todo.entries()) {
+      if (tell) tell(i, todo.length);
+      try {
+        const k = await db.get('kv', 'sig:' + f.id); if (k && k.s) { sigs.set(f.id, k.s); continue; }
+        let img = await smallOf(f.id);
+        if (!img && all) { const big = await pixels(f, 800); await keepThumb(f.id, big); if (big.close) big.close(); img = await smallOf(f.id); }
+        if (img) { setSig(f.id, RefSame.sig(img)); if (img.close) img.close(); } else missed++;
+      } catch (e) { missed++; }
+    }
+    return missed;
+  }
+  /* The picture in the library that looks the same as this one, or ''. */
+  async function twinOf(img) {
+    const s = RefSame.sig(img); let d = null;
+    for (const [id, x] of sigs) if (RefSame.near(s, x)) {
+      if (!ups.has(id) && !shared.some(f => f.id === id)) continue;
+      const t = await smallOf(id).catch(() => null); if (!t) continue;
+      d = d || RefSame.detail(img); const same = RefSame.same(d, RefSame.detail(t)); if (t.close) t.close(); if (same) return files.some(f => f.id === id) ? id : rec(id).h || id;
+    }
+    return '';
+  }
+  let groups = [], checking = null;
+  /* Groups the pictures that are the same: identical files, or ones that look identical. */
+  function findDupes(all, tell) {
+    if (checking) return checking.then(() => findDupes(all, tell));
+    return checking = (async () => {
+      const missed = await learn(all, tell), list = [...files], details = new Map(), up = new Map(list.map(f => [f.id, f.id]));
+      const root = id => { while (up.get(id) !== id) id = up.get(id); return id; };
+      const detail = async id => { if (!details.has(id)) { const t = await smallOf(id).catch(() => null); details.set(id, t && RefSame.detail(t)); if (t && t.close) t.close(); } return details.get(id); };
+      for (let i = 0; i < list.length; i++) {
+        const a = list[i], s = sigs.get(a.id); if (i % 100 === 99) await new Promise(r => setTimeout(r));
+        for (let j = i + 1; j < list.length; j++) {
+          const b = list[j], z = sigs.get(b.id); let same = !!a.sha && a.sha === b.sha;
+          if (!same && !(s && z && RefSame.near(s, z))) continue;
+          if (apart.has(pair(a.id, b.id))) continue;
+          if (!same) { const p = await detail(a.id), q = p && await detail(b.id); same = !!q && RefSame.same(p, q); }
+          if (same) up.set(root(a.id), root(b.id));
+        }
+        details.delete(a.id);
+      }
+      const by = new Map(); for (const f of list) { const r = root(f.id); by.has(r) ? by.get(r).push(f) : by.set(r, [f]); }
+      groups = [...by.values()].filter(g => g.length > 1); draw(); return missed;
+    })().finally(() => { checking = null; });
+  }
+  const liveGroups = () => { const ids = new Set(files.map(f => f.id)); return groups.map(g => g.filter(f => ids.has(f.id))).filter(g => g.length > 1); };
+  /* The copy to keep: one in a folder, then one the app can edit, then the one you've used most, then the oldest. */
+  const worth = f => [f.dir ? 1 : 0, f.up ? 1 : 0, drawn(f.id), rec(f.id).f, rec(f.id).r];
+  function best(g) { return [...g].sort((a, b) => { const x = worth(a), y = worth(b); for (let i = 0; i < x.length; i++) if (x[i] !== y[i]) return y[i] - x[i]; return a.at < b.at ? -1 : 1; })[0].id; }
+  /* The copy that stays takes over the tags, favorite and drawn counts of the others. */
+  function inherit(id, others) {
+    const r = rec(id), l = others.map(rec), now = Date.now(), edited = l.filter(x => x.t > 1);
+    if (edited.length) { r.g = [...new Set([...(r.t > 1 ? r.g : []), ...edited.flatMap(x => x.g)])]; r.r = r.r || edited.some(x => x.r) ? 1 : 0; r.t = now; }
+    if (!r.f && l.some(x => x.f)) { r.f = 1; r.ft = now; }
+    for (const x of l) { for (const d in x.c) r.c[d] = (r.c[d] || 0) + x.c[d]; r.l = Math.max(r.l, x.l); }
+  }
+  async function openDupes() {
+    sheet('Duplicates', '<p class="mut" id="dp-msg">Comparing your pictures...</p>'); const mine = sheetNo;
+    const missed = await findDupes(true, (i, n) => { if (sheetNo === mine) $('dp-msg').textContent = `Comparing your pictures: ${i} of ${n}...`; });
+    if (sheetNo !== mine) return;
+    const L = liveGroups().map(g => ({g, keep: best(g), skip: false}));
+    const left = missed ? `<p class="mut small mt">${missed} picture${missed === 1 ? '' : 's'} couldn't be loaded, so ${missed === 1 ? 'it wasn\'t' : 'they weren\'t'} compared by look.</p>` : '';
+    if (!L.length) return sheet('Duplicates', `<p>No duplicates found.</p>${left}`);
+    sheet('Duplicates', `<p>${L.length} picture${L.length === 1 ? ' is' : 's are'} in your library more than once. Tap the copy you want to keep.</p><p class="mut small">It gets the tags, favorite and drawn counts of the others.</p>${left}
+      ${L.map((x, i) => `<div class="dgroup" data-i="${i}"><div class="grid">${x.g.map(f => `<button class="rf" data-id="${esc(f.id)}"><img alt="${esc(f.name)}"><span class="pick"><svg><use href="#i-check"/></svg></span><span class="cap"><b></b>${esc(f.name)}<br>${esc(dirNames(f.dir).join(' / ') || 'No folder')}${f.up ? '' : ', shared folder'}${drawn(f.id) ? `<br>Drawn ${drawn(f.id)}\u00d7` : ''}</span></button>`).join('')}</div><button class="link">Keep all of these</button></div>`).join('')}`, '<button class="btn pri" id="dp-go"></button>');
+    const lab = () => {
+      $('sh-b').querySelectorAll('.dgroup').forEach((el, i) => { const x = L[i];
+        el.classList.toggle('skip', x.skip); el.querySelector('.link').textContent = x.skip ? 'Choose one copy' : 'Keep all of these';
+        el.querySelectorAll('.rf').forEach((b, k) => { const f = x.g[k], on = x.skip || f.id === x.keep; b.classList.toggle('sel', on); b.setAttribute('aria-pressed', on); b.querySelector('.cap b').textContent = on ? 'Keep' : f.up ? 'Delete' : 'Hide'; }); });
+      $('dp-go').textContent = L.every(x => x.skip) ? 'Keep them all' : 'Clear duplicates';
+    }; lab();
+    fill($('sh-b'), L.flatMap(x => x.g));
+    $('sh-b').querySelectorAll('.dgroup').forEach((el, i) => {
+      el.querySelector('.link').onclick = () => { L[i].skip = !L[i].skip; lab(); };
+      el.querySelectorAll('.rf').forEach(b => b.onclick = () => { L[i].skip = false; L[i].keep = b.dataset.id; lab(); });
+    });
+    $('dp-go').onclick = () => {
+      const act = L.filter(x => !x.skip), rest = act.flatMap(x => x.g.filter(f => f.id !== x.keep)), del = rest.filter(f => f.up).length, hide = rest.length - del;
+      const run = async () => {
+        try {
+          if (!TEST.on && rest.some(f => f.up && (ups.get(f.id) || {}).driveId) && !Drive.token()) await Drive.connect();
+          $('dp-go').disabled = true; let k = 0;
+          L.filter(x => x.skip).forEach(x => keepApart(x.g.map(f => f.id)));
+          for (const x of act) {
+            const others = x.g.filter(f => f.id !== x.keep); if (!files.some(f => f.id === x.keep)) continue;
+            // the copies go first, so that stopping halfway and starting again can't count their history twice
+            for (const f of others) {
+              if (sheetNo === sheetWas) $('dp-go').textContent = `Clearing ${++k} of ${rest.length}...`;
+              const u = f.up && ups.get(f.id); if (f.up && !u) continue;
+              if (u && u.driveId && !TEST.on) await Drive.trash(u.driveId);
+              inherit(x.keep, [f.id]); if (!f.up) { const r = rec(f.id); r.h = x.keep; r.ht = Date.now(); }
+              saveRecs([x.keep, f.id]); if (u) await drop(f.id);
+            }
+          }
+          combine(); toast(rest.length ? `${rest.length} duplicate${rest.length === 1 ? '' : 's'} cleared` : 'Kept them all'); if (sheetNo === sheetWas) closeSheet(); else draw(); syncUps();
+        } catch (e) { combine(); toast(e.message); if (sheetNo === sheetWas) openDupes(); else draw(); }
+      };
+      const sheetWas = sheetNo; if (!rest.length) return run();
+      const s = n => `${n} ${n === 1 ? 'copy' : 'copies'}`;
+      ask(`Clear ${rest.length} duplicate${rest.length === 1 ? '' : 's'}?`, [del ? `${s(del)} will be deleted from all your devices.${rest.some(f => (ups.get(f.id) || {}).driveId) ? ` Google Drive keeps ${del === 1 ? 'it' : 'them'} in its trash for 30 days.` : ''}` : '', hide ? `${s(hide)} in your shared Google Drive folder will be hidden in the app. ${hide === 1 ? 'The file stays' : 'The files stay'} in Google Drive.` : ''].filter(Boolean).join(' '), run, 'Clear');
+    };
+  }
+  /* Pictures left out of an upload because they look like ones already here. */
+  function showAlike(l, base) {
+    if (!$('sheet').hidden || view !== 'refs') return;
+    const urls = l.map(([f]) => URL.createObjectURL(f)), on = new Set();
+    sheet('Skipped duplicates', `<p>${l.length} image${l.length === 1 ? ' looks' : 's look'} the same as ${l.length === 1 ? 'one' : 'ones'} you already have, so ${l.length === 1 ? 'it wasn\'t' : 'they weren\'t'} added. If one is different, tick it to add it anyway.</p>
+      ${l.map(([f, id], i) => { const o = files.find(x => x.id === id); return `<div class="dgroup"><div class="grid"><button class="rf" data-i="${i}" aria-pressed="false"><img src="${urls[i]}" alt=""><span class="pick"><svg><use href="#i-check"/></svg></span><span class="cap"><b>Skipped</b>${esc(f.name)}</span></button><div class="rf" data-id="${esc(id)}"><img alt=""><span class="cap"><b>Already here</b>${o ? esc(o.name) + '<br>' + esc(dirNames(o.dir).join(' / ') || 'No folder') : ''}</span></div></div></div>`; }).join('')}`, '<button class="btn pri" id="al-go">Done</button>');
+    fill($('sh-b'), files.filter(f => l.some(x => x[1] === f.id)));
+    onClose = () => urls.forEach(u => URL.revokeObjectURL(u));
+    $('sh-b').querySelectorAll('button.rf').forEach(b => b.onclick = () => { const i = +b.dataset.i, s = !on.has(i); s ? on.add(i) : on.delete(i); b.classList.toggle('sel', s); b.setAttribute('aria-pressed', s); b.querySelector('b').textContent = s ? 'Will be added' : 'Skipped'; $('al-go').textContent = on.size ? `Add ${on.size} anyway` : 'Done'; });
+    $('al-go').onclick = () => { const pick = l.filter((x, i) => on.has(i)); closeSheet(); if (pick.length) add(pick.map(x => x[0]), base, new Map(pick)); };
+  }
+  function unhide() {
+    const ch = [...recs.values()].filter(r => r.h); for (const r of ch) { r.h = ''; r.ht = Date.now(); }
+    saveRecs(ch.map(r => r.id)); combine(); draw(); findDupes();
+  }
+
   let msg = '';
   function status(m) { msg = m; paintStatus(); }
   function paintStatus() {
@@ -653,7 +840,7 @@ const Refs = (() => {
   }
   function paintInfo() {
     const n = files.length, nr = files.filter(f => !rec(f.id).r).length;
-    const s = TEST.on ? ' Test mode is on, so changes aren\'t kept or synced.' : !Drive.clientId() ? ' Tags and counts are on this device only. Set up Google Drive in Settings to sync them.' : syncErr || upErr ? ' Sync problem: ' + (syncErr || upErr) : !Drive.token() ? ' Tap Connect in Settings to sync tags and counts.' : pending() ? ` Saving ${pending()} to your Drive...` : ' Synced with your Drive.';
+    const s = TEST.on ? ' Test mode is on, so changes aren\'t kept or synced.' : !Drive.clientId() ? ' Tags and counts are on this device only. Set up Google Drive in Settings to sync them.' : syncErr || upErr ? ' Sync problem: ' + (syncErr || upErr) : !Drive.token() ? ' Tap Connect in Settings to sync tags and counts.' : pending() ? ` Saving ${pending()} to your Drive...` : moving() ? ` Updating ${moving()} in your Drive...` : ' Synced with your Drive.';
     $('rf-info').textContent = `${n} picture${n === 1 ? '' : 's'}${nr ? `, ${nr} to review` : ''}.${s}`;
   }
   function draw() {
@@ -663,6 +850,8 @@ const Refs = (() => {
     $('rf-intro').hidden = !setupOn || editing; $('rf-change').textContent = configured() ? 'Change folder or key' : 'Connect a shared Drive folder'; $('rf-cancel').hidden = !editing;
     $('rf-selbar').hidden = !selecting || setupOn; if (setupOn) return;
     paintInfo(); paintStatus(); drawDirs(); drawPresets();
+    const dups = liveGroups().length; $('rf-dup').hidden = !dups; $('rf-duptxt').textContent = `${dups} picture${dups === 1 ? ' is' : 's are'} in your library more than once.`;
+    $('rf-finddup').hidden = files.length < 2; $('rf-unhide').hidden = !hiddenN; $('rf-unhide').textContent = `Show ${hiddenN} hidden cop${hiddenN === 1 ? 'y' : 'ies'}`;
     for (const s of [inc, exc]) for (const id of s) if (!tags.get(id) || tags.get(id).del) s.delete(id);
     seg2();
     const count = new Map(); files.filter(f => within(f, dir)).forEach(f => rec(f.id).g.forEach(t => count.set(t, (count.get(t) || 0) + 1)));
@@ -733,7 +922,7 @@ const Refs = (() => {
   };
   $('rf-cancel').onclick = () => { editing = false; draw(); };
   $('rf-change').onclick = () => { editing = true; $('rf-folder').value = get(K.folder); $('rf-key').value = get(K.key); draw(); window.scrollTo(0, 0); };
-  $('rf-refresh').onclick = async () => { await Promise.all([refresh(configured()), syncUps()]); analyze(); };
+  $('rf-refresh').onclick = async () => { await Promise.all([refresh(configured()), syncUps()]); analyze(); findDupes().catch(() => {}); };
   $('rf-tags').onclick = manage;
   $('rf-select').onclick = () => { selecting = !selecting; sel.clear(); draw(); };
   $('rf-selall').onclick = () => { const l = filtered(), all = l.every(f => sel.has(f.id)); l.forEach(f => all ? sel.delete(f.id) : sel.add(f.id)); draw(); };
@@ -746,12 +935,15 @@ const Refs = (() => {
   $('rf-clear').onclick = () => { inc.clear(); exc.clear(); only = 'all'; q = $('rf-q').value = ''; shown = 60; draw(); };
   $('rf-newpre').onclick = () => editPreset(null);
   $('rf-reset').onclick = resetCounts;
+  $('rf-finddup').onclick = $('rf-dupbtn').onclick = openDupes;
+  $('rf-unhide').onclick = unhide;
   $('rf-draw').onclick = () => setup(filtered().map(f => f.id));
   $('rf-more').onclick = () => { shown += 60; draw(); };
 
   async function start() { // on app open: look for new pictures, take in changes from other devices, then tag
     await init(); draw();
     await refresh(); await syncUps(); await sync();
+    findDupes().catch(() => {});
     if (TEST.on) draw(); else analyze(); // tagging that wouldn't be kept only starts from the button
   }
   const render = () => init().then(draw);

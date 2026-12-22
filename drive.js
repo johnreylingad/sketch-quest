@@ -69,7 +69,7 @@ const Drive = (() => {
     return finding[key] || (finding[key] = (async () => {
       const cached = get(key);
       if (cached) {
-        try { const f = await api(`https://www.googleapis.com/drive/v3/files/${cached}?fields=id,trashed`); if (f && !f.trashed) return cached; } catch (e) { if (e.auth) throw e; }
+        try { const f = await api(`https://www.googleapis.com/drive/v3/files/${cached}?fields=id,trashed,name,parents`); if (f && !f.trashed && (!key.startsWith(K.refs + '/') || (f.name === name && (f.parents || []).includes(parent)))) return cached; } catch (e) { if (e.auth) throw e; }
       }
       const found = await api(`https://www.googleapis.com/drive/v3/files?q=${q(`name='${name.replace(/[\\']/g, '\\$&')}' and mimeType='${FOLDER_TYPE}' and trashed=false${parent ? ` and '${parent}' in parents` : ''}`)}&orderBy=createdTime&fields=files(id)&spaces=drive`);
       let id = found.files && found.files[0] && found.files[0].id;
@@ -99,9 +99,9 @@ const Drive = (() => {
   }
   /* Reference pictures added in the app. They get their own private folder, because the app can't write to
      a folder made by hand. `kind` keeps them out of the gallery. */
-  async function uploadRef(blob, name, id, dir, made) {
+  async function uploadRef(blob, name, id, dir, made, sha) {
     const parent = await refFolder(dir, made);
-    return multipart({name, parents: [parent], description: dir, appProperties: {kind: 'ref', sq: id}}, blob, 'POST');
+    return multipart({name, parents: [parent], description: dir, appProperties: {kind: 'ref', sq: id, ...(sha ? {sha} : {})}}, blob, 'POST');
   }
   /* The Drive folder for a path like "Portraits/Light". The path is also kept in each picture's description, which is
      what other devices read. `made` remembers the folders found during one round of uploads. */
@@ -113,7 +113,13 @@ const Drive = (() => {
   }
   async function moveRef(file, dir, made) {
     const to = await refFolder(dir, made), from = (file.parents || []).filter(p => p !== to);
-    return api(`https://www.googleapis.com/drive/v3/files/${q(file.id)}?fields=id&addParents=${q(to)}${from.length ? '&removeParents=' + q(from.join()) : ''}`, {method: 'PATCH', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({description: dir})});
+    return api(`https://www.googleapis.com/drive/v3/files/${q(file.id)}?fields=id${(file.parents || []).includes(to) ? '' : '&addParents=' + q(to)}${from.length ? '&removeParents=' + q(from.join()) : ''}`, {method: 'PATCH', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({description: dir})});
+  }
+  /* Renames the folder itself. The pictures' descriptions still hold the old path, so follow with moveRef for each. */
+  async function renameRefDir(from, to) {
+    const id = await refFolder(from, new Map()), name = to.slice(to.lastIndexOf('/') + 1);
+    await api(`https://www.googleapis.com/drive/v3/files/${q(id)}?fields=id`, {method: 'PATCH', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({name})});
+    set(K.refs + '/' + from, null); set(K.refs + '/' + to, id);
   }
   /* Includes the ones in Drive's trash, so other devices know to remove their copy. */
   const listRefs = () => listAll("appProperties has { key='kind' and value='ref' }");
@@ -158,5 +164,5 @@ const Drive = (() => {
   const loadProgress = () => loadJson(PROG);
   const saveProgress = obj => saveJson(PROG, obj);
 
-  return {clientId, setClientId, token, connect, disconnect, wasConnected, uploadImage, uploadRef, moveRef, listRefs, trash, listImages, tidy, download, loadJson, saveJson, loadProgress, saveProgress};
+  return {clientId, setClientId, token, connect, disconnect, wasConnected, uploadImage, uploadRef, moveRef, renameRefDir, listRefs, trash, listImages, tidy, download, loadJson, saveJson, loadProgress, saveProgress};
 })();

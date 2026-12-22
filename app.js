@@ -487,18 +487,20 @@ async function shrink(file) {
 }
 let adding = Promise.resolve(); // one batch at a time
 /* Runs `one(file, small, src)` for each picture. `have` holds the files already added, so dropping a folder twice is harmless.
-   `again(src, file)` hears about those. Resolves to the number added. */
-function addFiles(files, have, one, progress, again) {
+   `again(keys, file)` hears about those. `hash(file)` can give a second key, for the same file under another name. When `one`
+   returns false, the picture counts as already there. Resolves to the number added. */
+function addFiles(files, have, one, progress, again, hash) {
   return adding = adding.then(async () => {
     const list = files.filter(isImage); let n = 0, dup = 0, bad = 0, heic = false, full = false;
     if (!list.length) { toast(files.some(f => /\.zip$/i.test(f.name)) ? 'Extract the zip first, then add the folder' : files.length ? 'Those files aren\'t images' : 'No images found'); return 0; }
     const known = await have().catch(() => new Set());
     for (const [i, f] of list.entries()) {
-      const src = `${f.name}|${f.size}|${f.lastModified}`; if (known.has(src)) { dup++; if (again) await again(src, f); continue; }
       progress(`Adding image ${i + 1} of ${list.length}…`);
+      const src = `${f.name}|${f.size}|${f.lastModified}`, keys = [src]; if (hash) { const h = await hash(f).catch(() => ''); if (h) keys.push(h); }
+      if (keys.some(k => known.has(k))) { dup++; if (again) await again(keys, f); continue; }
       let s; try { s = await shrink(f); } catch (e) { bad++; heic = heic || /hei[cf]/i.test(f.type + f.name); continue; }
-      try { await one(f, s, src); } catch (e) { full = true; break; }
-      known.add(src); n++;
+      try { if (await one(f, s, src, keys[1]) === false) { dup++; continue; } } catch (e) { full = true; break; }
+      keys.forEach(k => known.add(k)); n++;
     }
     progress('');
     toast([n || !(dup || bad || full) ? `${n} image${n === 1 ? '' : 's'} added.` : '', dup ? `${dup} already here.` : '', bad ? `${bad} couldn't be opened.${heic ? ' This browser can\'t read HEIC photos, so save them as JPEG first.' : ''}` : '',

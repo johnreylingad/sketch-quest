@@ -199,6 +199,7 @@
   <div id="rf-main" hidden>
    <p class="mut" id="rf-info"></p>
    <div class="rfstat" id="rf-stat" hidden><span id="rf-stattxt"></span><button class="btn" id="rf-statbtn" hidden></button><div class="ring" id="rf-ring" hidden><i id="rf-bar"></i></div></div>
+   <div class="rfstat" id="rf-dup" hidden><span id="rf-duptxt"></span><button class="btn" id="rf-dupbtn">Review</button></div>
    <div id="rf-path" class="crumbs" hidden></div>
    <div id="rf-dirs" class="dirs" role="group" aria-label="Folders" hidden></div>
    <input id="rf-q" type="search" placeholder="Search tags or file names" aria-label="Search references">
@@ -212,7 +213,7 @@
    <div class="drawbar"><span id="rf-n"></span><button class="link" id="rf-clear" hidden>Clear filters</button><button class="btn pri" id="rf-draw"><svg><use href="#i-pencil"/></svg>Draw these</button></div>
    <div class="grid" id="rf-grid"></div>
    <div class="row"><button class="btn" id="rf-more" hidden>Show more</button></div>
-   <div class="links"><button class="link" id="rf-change">Change folder or key</button><button class="link" id="rf-reset" hidden>Reset drawn counts</button></div>
+   <div class="links"><button class="link" id="rf-change">Change folder or key</button><button class="link" id="rf-finddup">Find duplicates</button><button class="link" id="rf-unhide" hidden></button><button class="link" id="rf-reset" hidden>Reset drawn counts</button></div>
   </div>
  </div></div>
  <div class="selbar" id="rf-selbar" hidden>
@@ -389,6 +390,7 @@
 <script src="drive.js"></script>
 <script src="ref-tags.js"></script>
 <script src="ref-vectors.js"></script>
+<script src="ref-same.js"></script>
 <script src="refs.js"></script>
 <script src="app.js"></script>
 </body>

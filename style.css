@@ -361,3 +361,12 @@ textarea{min-height:80px;font-size:13px!important;font-family:ui-monospace,monos
 .test .nav{top:calc(48px + env(safe-area-inset-top))}
 .test #v-stage.on,.test .sheet,.test .scanner,.test .viewer{top:calc(48px + env(safe-area-inset-top))}
 .test .nav,.test .stagebar,.test .shbar,.test .scbar{padding-top:10px}
+
+/* duplicates */
+.dgroup{border:1px solid var(--line);border-radius:16px;padding:12px;margin-top:14px}
+.dgroup .grid{margin-top:0}
+.dgroup .rf .cap{overflow-wrap:anywhere}
+.dgroup .rf .cap b{display:block;color:var(--ink)}
+.dgroup .rf.sel .cap b{color:var(--acc)}
+.dgroup.skip .grid{opacity:.5}
+.dgroup .link{margin:4px 0 0}
