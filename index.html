@@ -26,6 +26,7 @@
  <symbol id="i-bldg" viewBox="0 0 24 24"><path fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round" d="M3 21h18M5 21V8l7-5 7 5v13M9 21v-5h6v5M9 11h.01M15 11h.01"/></symbol>
  <symbol id="i-check" viewBox="0 0 24 24"><path fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" d="M5 12l5 5 9-10"/></symbol>
  <symbol id="i-cloud" viewBox="0 0 24 24"><path fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round" d="M7 18a4 4 0 0 1-.5-8A6 6 0 0 1 18 9a4.5 4.5 0 0 1-.5 9z"/></symbol>
+ <symbol id="i-up" viewBox="0 0 24 24"><path fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" d="M12 16V4M7 9l5-5 5 5M4 16v4h16v-4"/></symbol>
  <symbol id="i-dice" viewBox="0 0 24 24"><rect x="3.5" y="3.5" width="17" height="17" rx="4" fill="none" stroke="currentColor" stroke-width="2"/><circle cx="8.5" cy="8.5" r="1.5" fill="currentColor"/><circle cx="15.5" cy="15.5" r="1.5" fill="currentColor"/><circle cx="12" cy="12" r="1.5" fill="currentColor"/></symbol>
  <symbol id="i-star" viewBox="0 0 24 24"><path fill="currentColor" d="M12 2.5l2.9 6.1 6.6.8-4.9 4.6 1.3 6.6L12 17.3l-5.9 3.3 1.3-6.6-4.9-4.6 6.6-.8z"/></symbol>
  <symbol id="i-heart" viewBox="0 0 24 24"><path d="M12 20.5C5 15.5 3 12 3 8.8A4.8 4.8 0 0 1 12 6.6a4.8 4.8 0 0 1 9 2.2c0 3.2-2 6.7-9 11.7z" stroke="currentColor" stroke-width="2" stroke-linejoin="round"/></symbol>
@@ -175,15 +176,18 @@
  <div class="band"><div class="wrap">
   <div class="ghead">
    <h1>References</h1>
-   <div class="gbtns" id="rf-btns" hidden>
+   <div class="gbtns">
     <button class="btn" id="rf-tags">Tags</button>
     <button class="btn" id="rf-refresh">Check for new</button>
     <button class="btn" id="rf-select">Select</button>
+    <button class="btn pri" id="rf-up"><svg><use href="#i-up"/></svg>Upload images</button>
    </div>
   </div>
+  <p class="mut mt" id="rf-intro" hidden>Upload reference photos from this device to start your library. They're saved in your own Google Drive once it's connected, and nobody else can see them.</p>
+  <p class="mut small droptip">You can also drag images onto this page.</p>
   <div class="card mt" id="rf-setup" hidden>
-   <h3>Connect your References folder</h3>
-   <p class="mut">Upload reference photos to a folder in Google Drive and share only that folder by link. The app then shows its pictures here. The key and the link are saved on this device only.</p>
+   <h3>Connect a shared folder</h3>
+   <p class="mut">This is optional, and handy for a big collection. Upload reference photos to a folder in Google Drive and share only that folder by link. The app then shows its pictures here. The key and the link are saved on this device only.</p>
    <label class="fld">Folder link <input id="rf-folder" placeholder="https://drive.google.com/drive/folders/..." autocomplete="off"></label>
    <label class="fld">Google API key <input id="rf-key" placeholder="AIza..." autocomplete="off"></label>
    <p class="small mut mt">The steps are in the <a href="https://github.com/johnreylingad/sketch-quest#reference-photos-setup" target="_blank" rel="noopener">README</a>.</p>
@@ -206,7 +210,7 @@
  </div></div>
  <div class="selbar" id="rf-selbar" hidden>
   <b id="rf-seln"></b>
-  <button class="btn" id="rf-selall">Select all</button><button class="btn" id="rf-seltag">Edit tags</button><button class="btn" id="rf-selok">Mark reviewed</button><button class="btn pri" id="rf-seldraw">Draw</button>
+  <button class="btn" id="rf-selall">Select all</button><button class="btn" id="rf-seltag">Edit tags</button><button class="btn" id="rf-selok">Mark reviewed</button><button class="btn" id="rf-seldel" hidden>Delete</button><button class="btn pri" id="rf-seldraw">Draw</button>
  </div>
 </section>
 
@@ -218,10 +222,12 @@
    <div class="gbtns">
     <button class="btn" id="ga-drive" hidden>Check Drive</button>
     <button class="btn" id="ga-compare">Compare two</button>
+    <button class="btn" id="ga-up"><svg><use href="#i-up"/></svg>Upload images</button>
     <button class="btn pri" id="ga-scan"><svg><use href="#i-cam"/></svg>Scan a drawing</button>
    </div>
   </div>
   <p class="mut" id="ga-info"></p>
+  <p class="mut small droptip">You can also drag images onto this page.</p>
   <div class="cmp" id="ga-cmp" hidden></div>
   <div class="grid" id="ga-grid"></div>
   <button class="link" id="ga-back" hidden></button>
@@ -331,6 +337,8 @@
  </div>
 </div>
 <input type="file" id="sc-file" accept="image/*" capture="environment" hidden>
+<input type="file" id="up-file" accept="image/*" multiple hidden>
+<div class="drop" id="drop" hidden><b id="drop-t"></b></div>
 
 <!-- viewer -->
 <div class="viewer" id="viewer" hidden>

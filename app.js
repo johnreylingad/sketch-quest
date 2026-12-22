@@ -16,7 +16,7 @@ const dayIdx = d => (d.getDay() + 6) % 7; // Monday = 0
 const mondayOf = d => addDays(new Date(d.getFullYear(), d.getMonth(), d.getDate()), -dayIdx(d));
 const daysBetween = (a, b) => Math.round((parse(b) - parse(a)) / 864e5);
 const today = () => ymd(new Date());
-const nice = s => parse(s).toLocaleDateString(undefined, {weekday: 'short', month: 'short', day: 'numeric'});
+const nice = s => parse(s).toLocaleDateString(undefined, {weekday: 'short', month: 'short', day: 'numeric', ...(s.slice(0, 4) === today().slice(0, 4) ? {} : {year: 'numeric'})});
 
 /* ---------- state ---------- */
 function fresh() {
@@ -469,6 +469,92 @@ $('sc-file').onchange = async e => {
   if (view === 'gallery') renderGallery(); if (view === 'home') renderHome();
   if (P.set.autoUp && Drive.clientId()) uploadScan(rec, false);
 };
+
+/* ---------- adding image files, by button or drag and drop ---------- */
+const isImage = f => /^image\//.test(f.type) || /\.(jpe?g|png|webp|gif|heic|heif|avif|bmp)$/i.test(f.name);
+/* A JPEG of the picture, turned the right way up and at most 2400 pixels long. */
+async function shrink(file) {
+  const u = URL.createObjectURL(file), img = new Image();
+  try {
+    img.src = u; await img.decode();
+    const k = Math.min(1, 2400 / Math.max(img.naturalWidth, img.naturalHeight)), c = document.createElement('canvas');
+    c.width = Math.max(1, Math.round(img.naturalWidth * k)); c.height = Math.max(1, Math.round(img.naturalHeight * k));
+    const x = c.getContext('2d'); x.fillStyle = '#fff'; x.fillRect(0, 0, c.width, c.height); x.imageSmoothingQuality = 'high'; x.drawImage(img, 0, 0, c.width, c.height);
+    const blob = await new Promise(r => c.toBlob(r, 'image/jpeg', .88)); if (!blob) throw new Error('No picture');
+    return {blob, canvas: c, w: c.width, h: c.height};
+  } finally { URL.revokeObjectURL(u); }
+}
+let adding = Promise.resolve(); // one batch at a time
+/* Runs `one(file, small, src)` for each picture. `have` holds the files already added, so dropping a folder twice is harmless.
+   Resolves to the number added. */
+function addFiles(files, have, one, progress) {
+  return adding = adding.then(async () => {
+    const list = files.filter(isImage); let n = 0, dup = 0, bad = 0, heic = false, full = false;
+    if (!list.length) { toast(files.length ? 'Those files aren\'t images' : 'No images found'); return 0; }
+    const known = await have().catch(() => new Set());
+    for (const [i, f] of list.entries()) {
+      const src = `${f.name}|${f.size}|${f.lastModified}`; if (known.has(src)) { dup++; continue; }
+      progress(`Adding image ${i + 1} of ${list.length}…`);
+      let s; try { s = await shrink(f); } catch (e) { bad++; heic = heic || /hei[cf]/i.test(f.type + f.name); continue; }
+      try { await one(f, s, src); } catch (e) { full = true; break; }
+      known.add(src); n++;
+    }
+    progress('');
+    toast([n || !(dup || bad || full) ? `${n} image${n === 1 ? '' : 's'} added.` : '', dup ? `${dup} already here.` : '', bad ? `${bad} couldn't be opened.${heic ? ' This browser can\'t read HEIC photos, so save them as JPEG first.' : ''}` : '',
+      full ? 'This device couldn\'t save any more. It may be out of space.' : ''].filter(Boolean).join(' '));
+    return n;
+  }).catch(e => { progress(''); toast(e.message || 'Could not add those images'); return 0; });
+}
+const plainName = f => f.name.replace(/\.[^.]+$/, '').replace(/_+/g, ' ').trim().slice(0, 80);
+let addMsg = '';
+async function addDrawings(files) {
+  const n = await addFiles(files, async () => new Set((await DB.all()).map(r => r.src).filter(Boolean)), async (f, s, src) => {
+    // dated by the file, so older drawings land in the right place when you compare
+    const ts = Math.min(f.lastModified || Date.now(), Date.now()), d = ymd(new Date(ts)), name = plainName(f);
+    const {thumb} = await makeThumb(s.blob);
+    await DB.put({id: 's' + Date.now().toString(36) + Math.random().toString(36).slice(2, 6), ts, d, title: !name || /^(img|image|pxl|dsc|photo)?[\s\d()-]*$/i.test(name) ? 'Drawing' : name,
+      kind: 'upload', week: Math.max(1, Math.min(36, Math.floor(daysBetween(P.start, d) / 7) + 1)), blob: s.blob, thumb, w: s.w, h: s.h, driveId: null, src});
+  }, m => { addMsg = m; if (view === 'gallery' && m) $('ga-info').textContent = m; });
+  if (n) { await refreshScanCount(); checkBadges(); }
+  if (view === 'gallery') renderGallery();
+  if (n && P.set.autoUp && Drive.token()) uploadPending(false);
+}
+const DROPS = {refs: ['Drop to add to References', f => Refs.add(f)], gallery: ['Drop to add to your Gallery', addDrawings]};
+function pickImages() { const f = $('up-file'); f.value = ''; f.click(); }
+$('up-file').onchange = e => { const d = DROPS[view], files = [...e.target.files]; if (d && files.length) d[1](files); };
+$('ga-up').onclick = $('rf-up').onclick = pickImages;
+/* The files in a drop, including those inside folders. The entries must be read before the event ends. */
+async function dropped(dt) {
+  const files = [...dt.files], entries = [...dt.items].filter(i => i.kind === 'file').map(i => i.webkitGetAsEntry && i.webkitGetAsEntry());
+  if (!entries.some(e => e && e.isDirectory)) return files;
+  const out = [];
+  const walk = async e => {
+    if (e.isFile) { const f = await new Promise(r => e.file(r, () => r(null))); if (f) out.push(f); return; }
+    const rd = e.createReader(); let part;
+    do { part = await new Promise(r => rd.readEntries(r, () => r([]))); for (const x of part) await walk(x); } while (part.length);
+  };
+  for (const e of entries) if (e) await walk(e);
+  return out;
+}
+{
+  let inside = false; // dragging one of the app's own pictures around isn't an upload
+  const target = () => ['scanner', 'viewer', 'sheet', 'modal'].every(id => $(id).hidden) && DROPS[view];
+  const has = (e, t) => !inside && e.dataTransfer && [...e.dataTransfer.types].includes(t);
+  document.addEventListener('dragstart', () => { inside = true; });
+  document.addEventListener('dragend', () => { inside = false; });
+  document.addEventListener('dragover', e => {
+    if (!has(e, 'Files')) return;
+    e.preventDefault(); const d = target(); // elsewhere a dropped file would replace the app with the picture
+    e.dataTransfer.dropEffect = d ? 'copy' : 'none';
+    if (d) $('drop-t').textContent = d[0]; $('drop').hidden = !d;
+  });
+  document.addEventListener('dragleave', e => { if (!e.relatedTarget) $('drop').hidden = true; });
+  document.addEventListener('drop', async e => {
+    $('drop').hidden = true; if (!has(e, 'Files')) return;
+    e.preventDefault(); const d = target(); if (d) d[1](await dropped(e.dataTransfer));
+  });
+}
+
 const fileName = r => `${r.d} W${pad(r.week || 1)} ${(r.title || 'Drawing').replace(/[\\/:*?"<>|]/g, '').slice(0, 60)}.jpg`;
 /* Uploads one scan. The scan's own id goes with it, so other devices (and this one) can tell which drawing it is. */
 const sending = new Set();
@@ -576,7 +662,8 @@ async function renderGallery() {
   $('ga-info').textContent = all.length ? `${all.length} drawing${all.length === 1 ? '' : 's'}` + (Drive.clientId() ? (pend ? `. ${pend} not on Google Drive yet.` : '. All on Google Drive.') : '. Connect Google Drive in Settings to back them up.') : '';
   $('ga-compare').textContent = cmpMode ? 'Done comparing' : 'Compare two';
   $('ga-compare').hidden = all.length < 2;
-  if (pullMsg) $('ga-info').textContent = pullMsg;
+  if (addMsg) $('ga-info').textContent = addMsg;
+  else if (pullMsg) $('ga-info').textContent = pullMsg;
   else if (all.length && Drive.clientId() && !Drive.token()) $('ga-info').textContent += ' Tap Check Drive to sign in and get drawings from your other devices.';
   $('ga-drive').hidden = !Drive.clientId();
   const gone = Object.values(hidden()).filter(Boolean).length;
@@ -584,7 +671,7 @@ async function renderGallery() {
   $('ga-back').textContent = `Bring back ${gone} drawing${gone === 1 ? '' : 's'} deleted from this device`;
   if (!all.length) {
     const tip = !Drive.clientId() ? 'To see drawings you scanned on another device, set up Google Drive here too.' : !Drive.token() ? 'To see drawings you scanned on another device, connect Google Drive.' : '';
-    $('ga-grid').innerHTML = `<div class="empty"><p>${pulling ? 'Looking for your drawings on Google Drive…' : 'No drawings yet. Finish a session and scan your page, or tap "Scan a drawing".'}</p>${tip ? `<p>${tip}</p><button class="btn dark" id="ga-connect">${Drive.clientId() ? 'Connect Google Drive' : 'Set up Google Drive'}</button>` : ''}</div>`;
+    $('ga-grid').innerHTML = `<div class="empty"><p>${pulling ? 'Looking for your drawings on Google Drive…' : 'No drawings yet. Finish a session and scan your page, tap "Scan a drawing", or upload images you already have.'}</p>${tip ? `<p>${tip}</p><button class="btn dark" id="ga-connect">${Drive.clientId() ? 'Connect Google Drive' : 'Set up Google Drive'}</button>` : ''}</div>`;
     if (tip) $('ga-connect').onclick = checkDrive;
     $('ga-cmp').hidden = true; return;
   }

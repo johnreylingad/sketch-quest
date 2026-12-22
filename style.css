@@ -318,3 +318,9 @@ textarea{min-height:80px;font-size:13px!important;font-family:ui-monospace,monos
  .stagebar .sttime{min-width:0}
  .stagebar #st-count{flex:1 0 auto;font-size:12px}
 }
+
+/* adding pictures */
+.droptip{margin-top:4px}
+@media not all and (hover:hover) and (pointer:fine){.droptip{display:none}}
+.drop{position:fixed;inset:12px;z-index:20;border:4px dashed var(--acc);border-radius:24px;background:rgba(255,255,255,.9);display:grid;place-items:center;text-align:center;padding:20px;pointer-events:none}
+.drop b{font:800 clamp(24px,4vw,38px)/1.2 "Bricolage Grotesque",sans-serif}

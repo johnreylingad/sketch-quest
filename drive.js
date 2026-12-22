@@ -2,15 +2,15 @@
    Scope drive.file: the app can only see files and folders it created itself. */
 const Drive = (() => {
   const SCOPE = 'https://www.googleapis.com/auth/drive.file';
-  const FOLDER = 'Sketch Quest', SKETCHES = 'Sketches'; // drawings go in Sketch Quest/Sketches
-  const K = {cid: 'sq.drive.cid', tok: 'sq.drive.tok', folder: 'sq.drive.folder', sketches: 'sq.drive.sketches', email: 'sq.drive.on'};
+  const FOLDER = 'Sketch Quest', SKETCHES = 'Sketches', REFS = 'Reference uploads'; // drawings go in Sketch Quest/Sketches
+  const K = {cid: 'sq.drive.cid', tok: 'sq.drive.tok', folder: 'sq.drive.folder', sketches: 'sq.drive.sketches', refs: 'sq.drive.refs', email: 'sq.drive.on'};
   let client = null, gisLoading = null, pending = null;
 
   const get = k => { try { return localStorage.getItem(k); } catch (e) { return null; } };
   const set = (k, v) => { try { v == null ? localStorage.removeItem(k) : localStorage.setItem(k, v); } catch (e) {} };
 
   const clientId = () => get(K.cid) || '';
-  const setClientId = id => { set(K.cid, id || null); client = null; set(K.tok, null); set(K.folder, null); set(K.sketches, null); };
+  const setClientId = id => { set(K.cid, id || null); client = null; set(K.tok, null); set(K.folder, null); set(K.sketches, null); set(K.refs, null); };
   const wasConnected = () => get(K.email) === '1';
   function token() {
     try { const t = JSON.parse(get(K.tok) || 'null'); if (t && t.exp > Date.now() + 60000) return t.v; } catch (e) {}
@@ -47,7 +47,7 @@ const Drive = (() => {
     return new Promise((res, rej) => { pending = {res, rej}; client.requestAccessToken({prompt: wasConnected() ? '' : 'consent'}); });
   }
   function disconnect() {
-    const t = token(); set(K.tok, null); set(K.email, null); set(K.folder, null); set(K.sketches, null);
+    const t = token(); set(K.tok, null); set(K.email, null); set(K.folder, null); set(K.sketches, null); set(K.refs, null);
     if (t && window.google && google.accounts) try { google.accounts.oauth2.revoke(t); } catch (e) {}
   }
 
@@ -95,12 +95,22 @@ const Drive = (() => {
     const parent = await sketches();
     return multipart({name, parents: [parent], description: description || '', appProperties: props || {}}, blob, 'POST');
   }
+  /* Reference pictures added in the app. They get their own private folder, because the app can't write to
+     a folder made by hand. `kind` keeps them out of the gallery. */
+  async function uploadRef(blob, name, id) {
+    const parent = await findFolder(K.refs, REFS, await folder());
+    return multipart({name, parents: [parent], appProperties: {kind: 'ref', sq: id}}, blob, 'POST');
+  }
+  /* Includes the ones in Drive's trash, so other devices know to remove their copy. */
+  const listRefs = () => listAll("appProperties has { key='kind' and value='ref' }");
+  const trash = id => api(`https://www.googleapis.com/drive/v3/files/${q(id)}?fields=id`, {method: 'PATCH', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({trashed: true})});
   /* Every drawing this app has uploaded, from any device, newest first.
      Not limited to one folder, so drawings moved around in Drive are still found. */
-  async function listImages() {
+  const listImages = async () => (await listAll("mimeType='image/jpeg' and trashed=false")).filter(f => (f.appProperties || {}).kind !== 'ref');
+  async function listAll(query) {
     const out = []; let page = '';
     do {
-      const r = await api(`https://www.googleapis.com/drive/v3/files?q=${q("mimeType='image/jpeg' and trashed=false")}&spaces=drive&orderBy=${q('createdTime desc')}&pageSize=200&fields=${q('nextPageToken,files(id,name,description,createdTime,appProperties,parents)')}${page ? '&pageToken=' + q(page) : ''}`);
+      const r = await api(`https://www.googleapis.com/drive/v3/files?q=${q(query)}&spaces=drive&orderBy=${q('createdTime desc')}&pageSize=200&fields=${q('nextPageToken,files(id,name,description,createdTime,appProperties,parents,trashed)')}${page ? '&pageToken=' + q(page) : ''}`);
       out.push(...(r.files || [])); page = r.nextPageToken;
     } while (page);
     return out;
@@ -134,5 +144,5 @@ const Drive = (() => {
   const loadProgress = () => loadJson(PROG);
   const saveProgress = obj => saveJson(PROG, obj);
 
-  return {clientId, setClientId, token, connect, disconnect, wasConnected, uploadImage, listImages, tidy, download, loadJson, saveJson, loadProgress, saveProgress};
+  return {clientId, setClientId, token, connect, disconnect, wasConnected, uploadImage, uploadRef, listRefs, trash, listImages, tidy, download, loadJson, saveJson, loadProgress, saveProgress};
 })();

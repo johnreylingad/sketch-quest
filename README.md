@@ -14,8 +14,9 @@ Plain HTML and JavaScript with no build step. Progress is saved in the browser, 
 - **Journey:** 36 weeks in 3 grades. Grade 1 covers lines, shapes and forms. Grade 2 covers perspective, light and shading. Grade 3 covers gesture, figures, people and places. Tuesdays and Fridays are architecture days: line weight, hatching, plans and sections, building perspective, entourage, axonometrics and urban sketching.
 - **What should I draw?:** about 210 random prompts for objects, scenes and buildings, rated from 1 to 5 stars, each with a twist ("from below", "in 2-point perspective", "with cast shadows"). "For my week" picks a difficulty that matches your grade.
 - **Tools:** a gesture timer with built-in mannequin poses or your own reference photos, warm-up drills, and a free practice timer.
-- **References:** your own reference photos from a Google Drive folder. The app suggests tags for each picture, you fix them, and then you filter by tag and start a gesture (30s to 2 min), short (5 to 15 min) or long (30 min or more) session in random order. Each picture keeps count of how many times you've drawn it.
-- **Gallery:** your scans, with side by side comparison (Day 1 vs today). Drawings scanned on one device show up on your others through Google Drive.
+- **References:** your own reference photos, uploaded in the app or read from a shared Google Drive folder. The app suggests tags for each picture, you fix them, and then you filter by tag and start a gesture (30s to 2 min), short (5 to 15 min) or long (30 min or more) session in random order. Each picture keeps count of how many times you've drawn it.
+- **Gallery:** your scans and uploaded drawings, with side by side comparison (Day 1 vs today). Drawings scanned on one device show up on your others through Google Drive.
+- **Uploading images:** on References and Gallery, tap **Upload images** or drag files or a whole folder onto the page. In the Gallery, each drawing is dated by its file.
 - **Scanner:** take a photo of your page. The app finds the paper, lets you drag the corners, straightens it, and cleans the lighting. It works best with the paper on a darker table.
 
 ## Google Drive setup
@@ -46,9 +47,15 @@ Notes:
 - Drawings are saved in `Sketch Quest/Sketches` in your Drive. The app makes that folder itself. It can't see a folder you make by hand.
 - Deleting a drawing removes it from that device only. It stays on Google Drive and on your other devices, and the Gallery has a link to bring it back.
 
+## Reference photos
+
+The simplest way is **Upload images** on the References page. With Google Drive connected, the pictures are saved in `Sketch Quest/Reference uploads` and show up on your other devices. That folder is private: it isn't shared by link. Deleting one of these pictures in the app removes it from all your devices and puts the Drive copy in the trash.
+
+The app can't upload into a folder you made by hand, because it only has access to files it created. Such a folder can still be shown in the same library, as described next.
+
 ## Reference photos setup
 
-This takes about 5 minutes. Use the same Google Cloud project as above. If you skipped that part, do its steps 1 to 3 first.
+This is optional. It connects a shared Drive folder, which is handy when you already have many pictures there. It takes about 5 minutes. Use the same Google Cloud project as above. If you skipped that part, do its steps 1 to 3 first.
 
 **Share the folder**
 
@@ -71,7 +78,7 @@ This takes about 5 minutes. Use the same Google Cloud project as above. If you s
 New pictures you add to the folder show up the next time you open the app, or when you tap **Check for new**.
 
 Notes:
-- Anyone who has the folder's link can see the pictures in it, so don't put personal photos there. The link and key are saved only in your browser. They are not in this repository, in your progress code or in the synced files.
+- Anyone who has the shared folder's link can see the pictures in it, so don't put personal photos there. The link and key are saved only in your browser. They are not in this repository, in your progress code or in the synced files.
 - Tags are suggested on your device. No picture is sent to an AI service. The first time, the app downloads a picture model (about 30 MB), and the first search for a new tag downloads its text half (about 45 MB more). Both come from Hugging Face and jsDelivr and stay in the browser's cache.
 - Suggestions are a starting point. Subjects like animals, food, vehicles and rooms are fairly reliable. Poses, clothing and light need more fixing.
 - Tags, favorites and drawn counts sync through a file in your `Sketch Quest` folder while you're connected to Google Drive in Settings.

@@ -1,4 +1,4 @@
-/* Reference photos: lists a link-shared Google Drive folder, tags the pictures on this device,
+/* Reference photos: pictures added in the app plus a link-shared Google Drive folder. Tags them on this device
    and runs drawing sessions from them. Uses helpers from app.js ($, esc, ask, toast, seg, runStage...). */
 const Refs = (() => {
   const $ = id => document.getElementById(id);
@@ -21,15 +21,35 @@ const Refs = (() => {
     return {
       put: (s, v) => tx(s, 'readwrite', o => { for (const x of [].concat(v)) o.put(x); }),
       get: (s, id) => tx(s, 'readonly', o => o.get(id)),
+      del: (s, id) => tx(s, 'readwrite', o => o.delete(id)),
       all: s => tx(s, 'readonly', o => o.getAll())
     };
   })();
+
+  /* Pictures added in the app: {id, name, ts, blob, driveId, src}. They have their own database, so adding it
+     never has to wait for another open tab. `ups` holds the same entries without the picture itself. */
+  const upDb = (() => {
+    let p = null;
+    const open = () => p || (p = new Promise((res, rej) => {
+      const r = indexedDB.open('sketchquest-ref-uploads', 1);
+      r.onupgradeneeded = () => r.result.createObjectStore('ups', {keyPath: 'id'});
+      r.onsuccess = () => res(r.result); r.onerror = () => { p = null; rej(r.error); };
+    }));
+    const tx = async (mode, fn) => { const d = await open(); return new Promise((res, rej) => { const t = d.transaction('ups', mode), o = fn(t.objectStore('ups')); t.oncomplete = () => res(o.result); t.onerror = t.onabort = () => rej(t.error); }); };
+    return {put: v => tx('readwrite', o => o.put(v)), get: id => tx('readonly', o => o.get(id)), del: id => tx('readwrite', o => o.delete(id)), all: () => tx('readonly', o => o.getAll())};
+  })();
+  const ups = new Map();
+  const keep = ({blob, ...u}) => ups.set(u.id, u);
 
   /* recs: what you did with each picture. {id, g: tag ids, r: reviewed, t: time of last tag edit,
      f: favorite, ft: its time, c: {device: times drawn}, l: last drawn}. Counts are kept per device
      so that two devices drawing the same picture add up instead of overwriting each other. */
   const recs = new Map(), vecs = new Map(), tags = new Map(), thumbUrl = new Map();
-  let files = [], ready = null, listed = false, loadErr = '';
+  let files = [], shared = [], ready = null, listed = false, loadErr = '';
+  function combine() { // files: everything in the library, newest first
+    const onDrive = new Set([...ups.values()].map(u => u.driveId));
+    files = [...[...ups.values()].map(u => ({id: u.id, name: u.name, at: new Date(u.ts).toISOString(), link: '', up: true})), ...shared.filter(f => !onDrive.has(f.id))].sort((a, b) => a.at < b.at ? 1 : -1);
+  }
   const blank = id => ({id, g: [], r: 0, t: 0, f: 0, ft: 0, c: {}, l: 0});
   const rec = id => { let r = recs.get(id); if (!r) recs.set(id, r = blank(id)); return r; };
   const drawn = id => Object.values(rec(id).c).reduce((a, b) => a + b, 0);
@@ -45,8 +65,10 @@ const Refs = (() => {
         for (const r of await db.all('recs')) recs.set(r.id, r);
         for (const v of await db.all('vecs')) if (v.m === REF_MODEL) vecs.set(v.id, v.v);
         for (const t of await db.all('tags')) tags.set(t.id, t);
-        const f = await db.get('kv', 'files'); if (f && f.folder === get(K.folder)) files = f.v;
+        const f = await db.get('kv', 'files'); if (f && f.folder === get(K.folder)) shared = f.v;
+        (await upDb.all()).forEach(keep);
       } catch (e) { loadErr = 'This browser is blocking storage, so tags and counts can\'t be saved here.'; }
+      combine();
     })());
   }
   function saveRecs(ids) { db.put('recs', ids.map(rec)).catch(() => {}); syncSoon(); }
@@ -101,11 +123,11 @@ const Refs = (() => {
   function refresh(verbose) {
     if (refreshing) return refreshing;
     return refreshing = (async () => {
-      await init(); if (!configured()) return;
+      await init(); if (!configured()) { listed = true; return draw(); }
       status('Checking your folder...');
       try {
-        const folder = get(K.folder), old = new Set(files.map(f => f.id)), list = await listFolder(folder, get(K.key));
-        files = list; listed = true; loadErr = '';
+        const folder = get(K.folder), old = new Set(shared.map(f => f.id)), list = await listFolder(folder, get(K.key));
+        shared = list; combine(); listed = true; loadErr = '';
         db.put('kv', {id: 'files', folder, v: list}).catch(() => {});
         const n = list.filter(f => !old.has(f.id)).length;
         if (verbose || (n && old.size)) toast(n ? `${n} new reference${n === 1 ? '' : 's'}` : 'No new references');
@@ -116,13 +138,14 @@ const Refs = (() => {
 
   const sized = (f, px) => f.link ? f.link.replace(/=s\d+[^/]*$/, '') + '=s' + px : '';
   const media = f => `${API}/${encodeURIComponent(f.id)}?alt=media&key=${encodeURIComponent(get(K.key))}`;
+  const original = async f => { if (!f.up) return (await gget(media(f))).blob(); const u = await upDb.get(f.id); if (!u) throw new Error('This picture was deleted.'); return u.blob; };
   let linkReadable = true; // Google's preview links can be shown, but not always read by scripts
   async function pixels(f, px) {
     if (f.link && linkReadable) {
       try { const r = await fetch(sized(f, px), {referrerPolicy: 'no-referrer'}); if (r.ok) return decode(await r.blob()); }
       catch (e) { if (navigator.onLine !== false) linkReadable = false; }
     }
-    return decode(await (await gget(media(f))).blob());
+    return decode(await original(f));
   }
   async function decode(blob) {
     try { return await createImageBitmap(blob); } catch (e) {}
@@ -151,7 +174,7 @@ const Refs = (() => {
     const saved = async () => { if (!thumbUrl.has(f.id)) { const t = await db.get('thumbs', f.id).catch(() => null); if (t && !thumbUrl.has(f.id)) thumbUrl.set(f.id, URL.createObjectURL(t.blob)); } return thumbUrl.get(f.id); };
     if (small) tries.push(saved);
     if (f.link) tries.push(async () => sized(f, px));
-    tries.push(async () => { const b = await (await gget(media(f))).blob(); const u = URL.createObjectURL(b); setTimeout(() => URL.revokeObjectURL(u), 60000); return u; });
+    tries.push(async () => { const b = await original(f); const u = URL.createObjectURL(b); setTimeout(() => URL.revokeObjectURL(u), 60000); return u; });
     if (!small) tries.push(saved);
     img.referrerPolicy = 'no-referrer';
     for (const t of tries) {
@@ -179,14 +202,14 @@ const Refs = (() => {
     return {image: px => run('image', {px}), text: phrases => run('text', {phrases})};
   })();
 
-  let working = false, failed = new Set(), aiErr = '', prog = null;
+  let working = false, more = false, failed = new Set(), aiErr = '', prog = null;
   const waiting = () => files.filter(f => !vecs.has(f.id) && !failed.has(f.id));
   function suggestFor(id) {
     const r = rec(id); if (r.t || !vecs.has(id)) return false; // never touch tags you've edited
     r.g = RefScore.suggest(RefScore.dec(vecs.get(id)), forScoring()); r.t = 1; return true;
   }
   async function analyze(force) {
-    if (working) return;
+    if (working) { more = true; return; }
     const byVec = files.filter(f => suggestFor(f.id)).map(f => f.id); if (byVec.length) saveRecs(byVec);
     const todo = waiting(); if (!todo.length) { draw(); return; }
     // If the browser closed the app while the model was starting, don't walk into the same crash again.
@@ -210,6 +233,66 @@ const Refs = (() => {
       i++; if (i % 12 === 0) draw();
     }
     working = false; prog = null; draw(); syncSoon();
+    if (more) { more = false; if (!aiErr) analyze(); } // pictures were added in the meantime
+  }
+
+  /* ---------- pictures added in the app ---------- */
+  const pending = () => [...ups.values()].filter(u => !u.driveId).length;
+  async function add(list) {
+    await init();
+    const n = await addFiles(list, async () => new Set([...ups.values()].map(u => u.src).filter(Boolean)), async (f, s, src) => {
+      const u = {id: 'u' + Date.now().toString(36) + Math.random().toString(36).slice(2, 8), name: plainName(f) || 'Reference', ts: Date.now(), blob: s.blob, driveId: '', src};
+      await upDb.put(u); keep(u); await keepThumb(u.id, s.canvas);
+    }, status);
+    if (!n) return;
+    editing = false; combine(); draw(); syncUps(); analyze();
+  }
+  const gone = new Set(); // deleted during this visit, so a sync already under way doesn't bring them back
+  async function drop(id) { gone.add(id); await upDb.del(id); ups.delete(id); thumbUrl.delete(id); db.del('thumbs', id).catch(() => {}); }
+  let upBusy = null, upAgain = false, upErr = '';
+  /* Sends new pictures to Drive, and takes in what was added or deleted on other devices. */
+  function syncUps() {
+    if (!Drive.token()) return Promise.resolve();
+    if (upBusy) { upAgain = true; return upBusy; }
+    return upBusy = doSyncUps().finally(() => { upBusy = null; draw(); if (upAgain) { upAgain = false; syncUps(); } });
+  }
+  async function doSyncUps() {
+    await init(); let got = 0;
+    try {
+      const todo = new Map();
+      for (const f of await Drive.listRefs()) {
+        const id = (f.appProperties || {}).sq, mine = ups.get(id); if (!id) continue;
+        if (f.trashed) { if (mine && mine.driveId === f.id) await drop(id); }
+        else if (!mine) { if (!gone.has(id)) todo.set(id, f); }
+        else if (!mine.driveId) await linkUp(id, f.id); // uploaded before, but the answer got lost
+      }
+      for (const [id, f] of todo) {
+        const blob = await Drive.download(f.id); if (gone.has(id)) continue;
+        const u = {id, name: f.name.replace(/\.jpg$/, ''), ts: Date.parse(f.createdTime) || Date.now(), blob, driveId: f.id};
+        await upDb.put(u); keep(u); try { await keepThumb(id, await decode(blob)); } catch (e) {}
+        if (++got % 12 === 0) { combine(); draw(); }
+      }
+      for (const u of [...ups.values()].filter(x => !x.driveId)) {
+        const full = await upDb.get(u.id); if (!full) continue;
+        const f = await Drive.uploadRef(full.blob, u.name + '.jpg', u.id);
+        if (ups.has(u.id)) await linkUp(u.id, f.id); else await Drive.trash(f.id); // deleted during the upload
+        paintInfo();
+      }
+      upErr = '';
+    } catch (e) { upErr = e.auth ? '' : e.message === 'Failed to fetch' ? 'Could not reach Google Drive.' : e.message; }
+    combine(); if (got) analyze();
+  }
+  async function linkUp(id, driveId) { const u = await upDb.get(id); if (!u) return; u.driveId = driveId; await upDb.put(u); keep(u); }
+  function removeUps(ids, then) {
+    const n = ids.length, onDrive = ids.some(id => (ups.get(id) || {}).driveId);
+    ask(n === 1 ? 'Delete this picture?' : `Delete ${n} pictures?`, onDrive ? `Removed from all your devices. Google Drive keeps ${n === 1 ? 'it' : 'them'} in its trash for 30 days.` : 'This can\'t be undone.', async () => {
+      try {
+        if (onDrive && !Drive.token()) await Drive.connect();
+        for (const id of ids) { const u = ups.get(id); if (!u) continue; if (u.driveId) await Drive.trash(u.driveId); await drop(id); }
+        combine(); toast('Deleted'); then();
+      } catch (e) { combine(); toast(e.message); }
+      draw();
+    }, 'Delete');
   }
 
   /* ---------- sync through the app's own files in Drive ---------- */
@@ -345,13 +428,14 @@ const Refs = (() => {
       <p><b>${n ? `Drawn ${n}\u00d7` : 'Never drawn'}</b>${n ? `<span class="mut">, last ${ago(r.l)}</span>` : ''}</p>
       <div class="row"><button class="btn" id="rv-fav" aria-pressed="${!!r.f}"></button><button class="btn" id="rv-draw">Draw this</button></div>
       <div id="rv-tags"></div></div></div>`,
-      `<button class="btn" id="rv-prev" ${prev ? '' : 'disabled'}>Previous</button><button class="btn" id="rv-next" ${next ? '' : 'disabled'}>Next</button>${r.r ? '' : '<button class="btn pri" id="rv-ok">Tags look right</button>'}`);
+      `<button class="btn" id="rv-prev" ${prev ? '' : 'disabled'}>Previous</button><button class="btn" id="rv-next" ${next ? '' : 'disabled'}>Next</button>${f.up ? '<button class="btn" id="rv-del">Delete</button>' : ''}${r.r ? '' : '<button class="btn pri" id="rv-ok">Tags look right</button>'}`);
     paint($('sh-b').querySelector('.big1 img'), f, 1200, ok => { if (!ok) toast('This picture couldn\'t be loaded'); });
     const fav = () => { const on = !!rec(id).f; $('rv-fav').textContent = on ? 'Remove favorite' : 'Add to favorites'; $('rv-fav').setAttribute('aria-pressed', on); }; fav();
     $('rv-fav').onclick = () => { setFav(id, !rec(id).f); fav(); };
     $('rv-draw').onclick = () => setup([id]);
     tagEditor($('rv-tags'), [id]);
     $('rv-prev').onclick = () => prev && openRef(prev.id); $('rv-next').onclick = () => next && openRef(next.id);
+    if ($('rv-del')) $('rv-del').onclick = () => removeUps([id], () => next ? openRef(next.id) : closeSheet());
     if ($('rv-ok')) $('rv-ok').onclick = () => { setReviewed([id]); next ? openRef(next.id) : (toast('Reviewed'), closeSheet()); };
   }
 
@@ -428,19 +512,21 @@ const Refs = (() => {
     let t = msg;
     if (!t && loadErr) { t = loadErr; btn.hidden = false; btn.textContent = 'Try again'; btn.onclick = () => refresh().then(() => analyze()); }
     else if (!t && prog) t = `Suggesting tags: ${prog.i} of ${prog.n}.${prog.i ? '' : ' The first time downloads the model, about 30 MB.'} You can keep using the app.`;
+    else if (!t && pending() && Drive.clientId() && !Drive.token()) { t = `${pending()} added picture${pending() === 1 ? ' is' : 's are'} only on this device until you connect Google Drive.`; btn.hidden = false; btn.textContent = 'Connect'; btn.onclick = () => Drive.connect().then(afterConnect).catch(e => toast(e.message)); }
     else if (!t && (aiErr || n)) { t = (aiErr || 'Some pictures have no suggested tags yet.') + (n ? ` ${n} left.` : ''); btn.hidden = false; btn.textContent = 'Suggest tags'; btn.onclick = () => analyze(true); }
     $('rf-stat').hidden = !t; $('rf-stattxt').textContent = t; $('rf-ring').hidden = !prog || !!msg;
     if (prog) $('rf-bar').style.width = prog.i / prog.n * 100 + '%';
   }
   function paintInfo() {
     const n = files.length, nr = files.filter(f => !rec(f.id).r).length;
-    const s = !Drive.clientId() ? ' Tags and counts are on this device only. Set up Google Drive in Settings to sync them.' : syncErr ? ' Sync problem: ' + syncErr : !Drive.token() ? ' Tap Connect in Settings to sync tags and counts.' : ' Synced with your Drive.';
+    const s = !Drive.clientId() ? ' Tags and counts are on this device only. Set up Google Drive in Settings to sync them.' : syncErr || upErr ? ' Sync problem: ' + (syncErr || upErr) : !Drive.token() ? ' Tap Connect in Settings to sync tags and counts.' : pending() ? ` Saving ${pending()} to your Drive...` : ' Synced with your Drive.';
     $('rf-info').textContent = `${n} picture${n === 1 ? '' : 's'}${nr ? `, ${nr} to review` : ''}.${s}`;
   }
   function draw() {
     if (view !== 'refs') return;
-    const setupOn = !configured() || editing;
-    $('rf-setup').hidden = !setupOn; $('rf-main').hidden = $('rf-btns').hidden = setupOn; $('rf-cancel').hidden = !editing;
+    const setupOn = editing || (!configured() && !ups.size);
+    $('rf-setup').hidden = !setupOn; $('rf-main').hidden = $('rf-tags').hidden = $('rf-refresh').hidden = $('rf-select').hidden = setupOn;
+    $('rf-intro').hidden = !setupOn || editing; $('rf-change').textContent = configured() ? 'Change folder or key' : 'Connect a shared Drive folder'; $('rf-cancel').hidden = !editing;
     $('rf-selbar').hidden = !selecting || setupOn; if (setupOn) return;
     paintInfo(); paintStatus();
     for (const s of [inc, exc]) for (const id of s) if (!tags.get(id) || tags.get(id).del) s.delete(id);
@@ -456,10 +542,11 @@ const Refs = (() => {
     $('rf-select').textContent = selecting ? 'Cancel' : 'Select';
     for (const id of sel) if (!files.some(f => f.id === id)) sel.delete(id);
     $('rf-seln').textContent = `${sel.size} selected`; ['rf-seltag', 'rf-selok', 'rf-seldraw'].forEach(x => $(x).disabled = !sel.size);
+    $('rf-seldel').hidden = !sel.size || [...sel].some(id => !ups.has(id));
     $('rf-selall').textContent = list.length && list.every(f => sel.has(f.id)) ? 'Select none' : 'Select all';
     const page = list.slice(0, shown), g = $('rf-grid'), key = page.map(f => f.id).join() + selecting;
     $('rf-more').hidden = list.length <= shown;
-    if (!list.length) { g.dataset.key = ''; g.innerHTML = files.length ? '<div class="empty">No pictures match. Clear a filter to see more.</div>' : listed ? '<div class="empty">Your folder is empty. Upload some pictures to it in Google Drive, then tap Check for new.</div>' : ''; return; }
+    if (!list.length) { g.dataset.key = ''; g.innerHTML = files.length ? '<div class="empty">No pictures match. Clear a filter to see more.</div>' : listed ? '<div class="empty">No pictures yet. Upload some here, or add them to your Google Drive folder and tap Check for new.</div>' : ''; return; }
     if (g.dataset.key !== key || !g._k || g._k !== key) {
       g._k = g.dataset.key = key;
       g.innerHTML = page.map(f => `<div class="rf" data-id="${esc(f.id)}"><button class="pic"><img alt="${esc(f.name)}"></button><span class="new">Review</span>${selecting ? '<span class="pick"><svg><use href="#i-check"/></svg></span>' : '<button class="heart"><svg><use href="#i-heart"/></svg></button>'}<span class="cap"></span></div>`).join('');
@@ -504,19 +591,20 @@ const Refs = (() => {
     const b = $('rf-save'); b.disabled = true; b.textContent = 'Checking...';
     try {
       const list = await listFolder(folder, key); await init();
-      set(K.folder, folder); set(K.key, key); files = list; listed = true; loadErr = ''; editing = false; linkReadable = true; db.put('kv', {id: 'files', folder, v: list}).catch(() => {});
+      set(K.folder, folder); set(K.key, key); shared = list; combine(); listed = true; loadErr = ''; editing = false; linkReadable = true; db.put('kv', {id: 'files', folder, v: list}).catch(() => {});
       toast(`Connected. ${list.length} picture${list.length === 1 ? '' : 's'} found`); draw(); sync().then(() => analyze());
     } catch (e) { toast(e.message); }
     b.disabled = false; b.textContent = 'Connect folder';
   };
   $('rf-cancel').onclick = () => { editing = false; draw(); };
   $('rf-change').onclick = () => { editing = true; $('rf-folder').value = get(K.folder); $('rf-key').value = get(K.key); draw(); window.scrollTo(0, 0); };
-  $('rf-refresh').onclick = () => refresh(true).then(() => analyze());
+  $('rf-refresh').onclick = async () => { await Promise.all([refresh(configured()), syncUps()]); analyze(); };
   $('rf-tags').onclick = manage;
   $('rf-select').onclick = () => { selecting = !selecting; sel.clear(); draw(); };
   $('rf-selall').onclick = () => { const l = filtered(), all = l.every(f => sel.has(f.id)); l.forEach(f => all ? sel.delete(f.id) : sel.add(f.id)); draw(); };
   $('rf-seltag').onclick = () => { const ids = [...sel]; sheet(`Tags for ${ids.length} picture${ids.length === 1 ? '' : 's'}`, '<div id="bt" class="narrow"></div>'); tagEditor($('bt'), ids); };
   $('rf-selok').onclick = () => { setReviewed([...sel]); toast(`${sel.size} marked as reviewed`); selecting = false; sel.clear(); draw(); };
+  $('rf-seldel').onclick = () => removeUps([...sel], () => { selecting = false; sel.clear(); });
   $('rf-seldraw').onclick = () => setup([...sel], true);
   $('rf-q').oninput = () => { q = $('rf-q').value; shown = 60; draw(); };
   $('rf-find').onclick = () => wantTag(q, t => { q = $('rf-q').value = ''; findMatches(t); });
@@ -525,9 +613,9 @@ const Refs = (() => {
   $('rf-more').onclick = () => { shown += 60; draw(); };
 
   async function start() { // on app open: look for new pictures, take in changes from other devices, then tag
-    await init(); draw(); if (!configured()) return;
-    await refresh(); await sync(); analyze();
+    await init(); draw();
+    await refresh(); await syncUps(); await sync(); analyze();
   }
   const render = () => init().then(draw);
-  return {start, render, sync, _t: {mergeRec, parseFolder, stem}};
+  return {start, render, add, sync: async () => { await syncUps(); await sync(); }, _t: {mergeRec, parseFolder, stem}};
 })();
