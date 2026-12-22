@@ -20,15 +20,19 @@ const nice = s => parse(s).toLocaleDateString(undefined, {weekday: 'short', mont
 
 /* ---------- state ---------- */
 function fresh() {
-  return {v: 1, t: Date.now(), start: ymd(mondayOf(new Date())), days: {}, frozen: [], freezes: 1, best: 0,
-    log: [], gestures: 0, ms: {}, badges: {}, frozenCount: 0, early: 0, late: 0,
+  return {v: 1, t: 0, start: ymd(mondayOf(new Date())), days: {}, frozen: [], freezes: 1, best: 0,
+    log: [], gestures: 0, g: {}, ms: {}, mt: {}, st: 0, ft: 0, reset: 0, badges: {}, frozenCount: 0, early: 0, late: 0,
     set: {sound: true, warm: 2, gdur: 60, gcnt: 10, gsrc: 'built', wmin: 2, fmin: 15, autoUp: true, pcat: 'any', plv: 'auto', rmode: 'gesture', rsecs: {gesture: 60, short: 600, long: 1800}, rcnt: {gesture: 10, short: 2, long: 1}}};
 }
 function norm(p) {
   const f = fresh(); p = Object.assign(f, p || {}); p.set = Object.assign(fresh().set, p.set || {});
+  if (p.gestures && !Object.keys(p.g).length) p.g = {old: p.gestures}; // saved before gestures were counted per device
+  if (p.wiped) { p.reset = p.reset || p.t; delete p.wiped; }
   if (!Array.isArray(p.log)) p.log = []; if (!Array.isArray(p.frozen)) p.frozen = [];
   return p;
 }
+const DEVICE = (() => { try { let d = localStorage.getItem('sketchquest.device'); if (!d) localStorage.setItem('sketchquest.device', d = 'd' + Math.random().toString(36).slice(2, 10)); return d; } catch (e) { return 'd0'; } })();
+let checked = !Drive.token(); // false until this visit has looked at the progress in Drive
 let P = (() => { try { return norm(JSON.parse(localStorage.getItem(KEY) || 'null')); } catch (e) { return fresh(); } })();
 function save(quiet) {
   P.t = Date.now();
@@ -39,6 +43,7 @@ function save(quiet) {
 /* ---------- streaks ---------- */
 const covered = d => !!P.days[d] || P.frozen.includes(d);
 function applyFreezes() {
+  if (!checked) return; // another device may have drawn on the missing day
   const t = today(), y = ymd(addDays(parse(t), -1));
   if (covered(y)) return;
   // find the last covered day in the past 60 days
@@ -48,7 +53,7 @@ function applyFreezes() {
   const gap = daysBetween(last, y); // missed days, yesterday included
   if (gap >= 1 && gap <= P.freezes) {
     for (let i = 1; i <= gap; i++) P.frozen.push(ymd(addDays(parse(last), i)));
-    P.freezes -= gap; P.frozenCount += 1; save(true);
+    P.freezes -= gap; P.ft = Date.now(); P.frozenCount += 1; save(true);
     setTimeout(() => toast(gap === 1 ? 'A streak freeze saved your streak yesterday' : `${gap} streak freezes saved your streak`), 800);
   }
 }
@@ -96,7 +101,7 @@ function logSession(e) {
     P.days[t] = P.days[t] || {m: 0, n: 0}; P.days[t].m += e.min; P.days[t].n += 1;
     if (now.getHours() < 8) P.early++; if (now.getHours() >= 22) P.late++;
     const s = streak();
-    if (s > before && s > 0 && s % 7 === 0 && P.freezes < 2) { P.freezes++; setTimeout(() => toast('You earned a streak freeze for ' + s + ' days in a row'), 1600); }
+    if (s > before && s > 0 && s % 7 === 0 && P.freezes < 2) { P.freezes++; P.ft = Date.now(); setTimeout(() => toast('You earned a streak freeze for ' + s + ' days in a row'), 1600); }
     P.best = Math.max(P.best, s);
   }
   save(); checkBadges();
@@ -432,7 +437,7 @@ $('g-go').onclick = () => {
   }
   runStage({items, label: 'Pose', urls, done: (k, t) => {
     if (k < 1) return;
-    P.gestures += k;
+    P.gestures += k; P.g[DEVICE] = (P.g[DEVICE] || 0) + k;
     if (t >= 60) logSession({kind: 'gesture', title: `Gesture drawing: ${k} poses`, min: t / 60, life: P.set.gsrc === 'mine'});
     else { save(); checkBadges(); }
     toast(`${k} gestures done`);
@@ -520,9 +525,10 @@ function pullScans() {
   return pulling || (pulling = doPull().finally(() => { pulling = null; if (view === 'gallery') renderGallery(); if (view === 'home') renderHome(); }));
 }
 async function doPull() {
-  let n = 0, bad = 0;
+  let n = 0, bad = 0, files = [];
   try {
-    const files = await Drive.listImages(), all = await DB.all(), h = hidden();
+    files = await Drive.listImages();
+    const all = await DB.all(), h = hidden();
     const byId = new Map(all.map(r => [r.id, r])), onDrive = new Set([...all.map(r => r.driveId), ...Object.values(h)].filter(Boolean));
     const todo = new Map();
     for (const f of files) {
@@ -549,6 +555,7 @@ async function doPull() {
     }
     pullMsg = bad ? `${bad} drawing${bad === 1 ? '' : 's'} couldn't be loaded from Google Drive. Try Check Drive again.` : '';
   } catch (e) { pullMsg = e.auth ? '' : e.message === 'Failed to fetch' ? 'Could not reach Google Drive. Check your connection.' : e.message; }
+  if (files.length) Drive.tidy(files).catch(() => {}); // anything left is tried again next time
   if (n) { await refreshScanCount(); toast(`${n} drawing${n === 1 ? '' : 's'} added from Google Drive`); }
   return n;
 }
@@ -650,6 +657,7 @@ function renderJourney() {
   });
   $('j-detail').querySelectorAll('.tick').forEach(b => b.onclick = () => {
     const k = b.dataset.ms; if (P.ms[k]) delete P.ms[k]; else P.ms[k] = today();
+    P.mt[k] = Date.now();
     save(); checkBadges(); renderJourney();
   });
 }
@@ -727,37 +735,88 @@ $('dr-auto').onchange = e => { P.set.autoUp = e.target.checked; save(true); };
 $('se-sound').onchange = e => { P.set.sound = e.target.checked; save(true); if (P.set.sound) beep(); };
 $('se-setweek').onclick = () => {
   const w = +$('se-week').value;
-  P.start = ymd(addDays(mondayOf(new Date()), -(w - 1) * 7)); save(); jSel = null;
+  P.start = ymd(addDays(mondayOf(new Date()), -(w - 1) * 7)); P.st = Date.now(); save(); jSel = null;
   toast(`You're now on week ${w}`); renderSettings();
 };
 $('se-copy').onclick = async () => { try { await navigator.clipboard.writeText($('se-exp').value); toast('Progress code copied'); } catch (e) { $('se-exp').select(); toast('Select the code and copy it'); } };
 $('se-impgo').onclick = () => {
   const v = $('se-imp').value.trim(); let d = null;
   try { d = JSON.parse(decodeURIComponent(escape(atob(v.replace(/^SQ1:/, ''))))); if (!d || typeof d !== 'object' || !d.days) throw 0; } catch (e) { return toast('That code doesn\'t look right'); }
-  ask('Load this progress?', 'It replaces the streaks, sessions and badges on this device.', () => { P = norm(d); save(); $('se-imp').value = ''; renderSettings(); toast('Progress loaded'); });
+  ask('Load this progress?', 'It replaces the streaks, sessions and badges on this device. If Google Drive is connected, it is then combined with what is saved there.', () => { const old = P.reset; P = norm(d); P.reset = Math.max(P.reset, old); save(); $('se-imp').value = ''; renderSettings(); toast('Progress loaded'); });
 };
-$('se-reset').onclick = () => ask('Reset all progress?', 'This clears streaks, sessions, milestones and badges on this device. Copy your progress code first if you might want it back.', () => { const s = P.set; P = fresh(); P.set = s; P.wiped = 1; save(); renderSettings(); toast('Progress reset'); }, 'Reset');
+$('se-reset').onclick = () => ask('Reset all progress?', 'This clears streaks, sessions, milestones and badges, here and on your other devices that sync through Google Drive. Copy your progress code first if you might want it back.', () => { const s = P.set; P = fresh(); P.set = s; P.reset = Date.now(); save(); renderSettings(); toast('Progress reset'); }, 'Reset');
 $('se-wipe').onclick = () => ask('Delete all scans on this device?', 'Copies already on Google Drive stay there.', async () => { hideScans(await DB.all()); await DB.clear(); scanCount = 0; toast('Scans deleted'); }, 'Delete');
 
 /* ---------- progress sync through Google Drive ---------- */
-let cloudT = null;
+/* Combines two copies of the progress, so that practice from both is kept. Merging the same copy again changes nothing. */
+function mergeProgress(a, b) {
+  if (a.reset !== b.reset) { // after a reset, only sessions drawn since then count from the older copy
+    const [win, old] = a.reset > b.reset ? [a, b] : [b, a];
+    const kept = {...fresh(), start: win.start, reset: win.reset, freezes: win.freezes, log: old.log.filter(l => l.ts > win.reset)};
+    if (win === a) b = kept; else a = kept;
+  }
+  const used = p => p.log.length || Object.keys(p.days).length || Object.keys(p.ms).length ? 1 : 0;
+  const m = {...a, t: Math.max(a.t, b.t), best: Math.max(a.best, b.best), frozenCount: Math.max(a.frozenCount, b.frozenCount)};
+  // sessions
+  const seen = new Map(); [...a.log, ...b.log].forEach(l => { const k = l.ts + '|' + l.title; if (!seen.has(k)) seen.set(k, l); });
+  const log = [...seen.values()].sort((x, y) => y.ts - x.ts); m.log = log.slice(0, 1500);
+  const sum = {}; let early = 0, late = 0;
+  log.forEach(l => {
+    if (l.kind === 'warmup') return;
+    const s = sum[l.d] = sum[l.d] || {m: 0, n: 0}, h = new Date(l.ts).getHours(); s.m += l.min || 0; s.n++;
+    if (h < 8) early++; if (h >= 22) late++;
+  });
+  m.early = Math.max(a.early, b.early, early); m.late = Math.max(a.late, b.late, late);
+  m.days = {};
+  [a.days, b.days, sum].forEach(x => { for (const d in x) { const o = m.days[d] || {m: 0, n: 0}; m.days[d] = {m: Math.max(o.m, x[d].m), n: Math.max(o.n, x[d].n)}; } });
+  // streak freezes: the latest count stands, and one spent on a day that was drawn on the other device is given back
+  const fz = a.ft !== b.ft ? (a.ft > b.ft ? a : b) : used(a) !== used(b) ? (used(a) ? a : b) : a.freezes <= b.freezes ? a : b;
+  m.ft = fz.ft; m.freezes = Math.min(2, fz.freezes + fz.frozen.filter(d => m.days[d]).length);
+  m.frozen = [...new Set([...a.frozen, ...b.frozen])].filter(d => !m.days[d]).sort();
+  // journey start: the last one picked in Settings, otherwise the earliest
+  const st = a.st !== b.st ? (a.st > b.st ? a : b) : used(a) !== used(b) ? (used(a) ? a : b) : a.start <= b.start ? a : b;
+  m.start = st.start; m.st = st.st;
+  // gestures are counted per device, so two devices add up
+  m.g = {...a.g}; for (const k in b.g) m.g[k] = Math.max(m.g[k] || 0, b.g[k]);
+  m.gestures = Object.values(m.g).reduce((x, y) => x + y, 0);
+  // milestones can be unticked, so the last tap wins
+  m.ms = {}; m.mt = {};
+  new Set([a.ms, b.ms, a.mt, b.mt].flatMap(Object.keys)).forEach(k => {
+    const x = a.mt[k] || 0, y = b.mt[k] || 0, v = x > y ? a.ms[k] : y > x ? b.ms[k] : a.ms[k] || b.ms[k];
+    if (v) m.ms[k] = v; if (x || y) m.mt[k] = Math.max(x, y);
+  });
+  m.badges = {...a.badges}; for (const k in b.badges) if (!m.badges[k] || b.badges[k] < m.badges[k]) m.badges[k] = b.badges[k];
+  return m;
+}
+const sorted = v => Array.isArray(v) ? v.map(sorted) : v && typeof v === 'object' ? Object.fromEntries(Object.keys(v).sort().map(k => [k, sorted(v[k])])) : v;
+const progKey = p => JSON.stringify(sorted({...p, set: 0, t: 0})); // settings stay with each device
+
+let cloudT = null, cloudBusy = false, cloudAgain = false;
 function cloudSoon() {
   if (!Drive.clientId() || !Drive.token()) return;
-  clearTimeout(cloudT); cloudT = setTimeout(() => Drive.saveProgress(P).catch(() => {}), 4000);
+  clearTimeout(cloudT); cloudT = setTimeout(() => cloudPull(false), 4000);
 }
-/* A device that has never been used must not replace real progress, however new its clock is. */
-const isBlank = p => !p.wiped && !(p.log || []).length && !['days', 'ms', 'badges'].some(k => Object.keys(p[k] || {}).length);
 async function cloudPull(verbose) {
   if (!Drive.token()) return;
+  if (cloudBusy) { cloudAgain = true; return; }
+  cloudBusy = true;
   try {
-    const r = await Drive.loadProgress();
-    if (r && r.days && isBlank(P) && !isBlank(r)) { P = norm(r); save(true); if (MAIN.includes(view)) show(view); if (verbose) toast('Progress loaded from Google Drive'); }
-    else if (r && r.days && !(isBlank(r) && !isBlank(P)) && (r.t || 0) > (P.t || 0) + 1000) {
-      const lv = x => `${Object.keys(x.days || {}).length} drawing days, best streak ${x.best || 0}`;
-      ask('Use your progress from Google Drive?', `Drive: ${lv(r)}. This device: ${lv(P)}. Drive's copy is newer.`, () => { P = norm(r); save(true); show(view); toast('Progress loaded from Google Drive'); }, 'Use Drive');
-    } else { await Drive.saveProgress(P); if (verbose) toast('Progress synced'); }
-  } catch (e) { if (verbose) toast(e.message); }
+    const raw = await Drive.loadProgress(), far = raw && raw.days ? norm(raw) : null;
+    let changed = false;
+    if (far) {
+      const m = mergeProgress(P, far); changed = progKey(m) !== progKey(P);
+      if (changed) { P = m; P.best = Math.max(P.best, streak()); try { localStorage.setItem(KEY, JSON.stringify(P)); } catch (e) {} }
+    }
+    const first = !checked; checked = true;
+    if (first || changed) { applyFreezes(); redraw(); }
+    if (!far || progKey(P) !== progKey(far)) await Drive.saveProgress(P);
+    if (verbose) toast('Progress synced');
+  } catch (e) { if (verbose) toast(e.message); if (!checked) { checked = true; applyFreezes(); redraw(); } }
+  cloudBusy = false;
+  if (cloudAgain) { cloudAgain = false; cloudSoon(); }
 }
+// repaints the page you're on without moving it
+function redraw() { ({home: renderHome, journey: renderJourney, badges: renderBadges, stats: renderStats}[view] || (() => {}))(); }
 document.addEventListener('visibilitychange', () => { if (!document.hidden) { if (Drive.token()) { cloudPull(false); pullScans(); Refs.sync(); } if (view === 'home') renderHome(); } });
 
 /* ---------- start ---------- */
