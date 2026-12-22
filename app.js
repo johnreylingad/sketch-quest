@@ -471,7 +471,7 @@ $('sc-file').onchange = async e => {
 };
 
 /* ---------- adding image files, by button or drag and drop ---------- */
-const isImage = f => /^image\//.test(f.type) || /\.(jpe?g|png|webp|gif|heic|heif|avif|bmp)$/i.test(f.name);
+const isImage = f => !f.name.startsWith('._') && (/^image\//.test(f.type) || /\.(jpe?g|png|webp|gif|heic|heif|avif|bmp)$/i.test(f.name));
 /* A JPEG of the picture, turned the right way up and at most 2400 pixels long. */
 async function shrink(file) {
   const u = URL.createObjectURL(file), img = new Image();
@@ -486,14 +486,14 @@ async function shrink(file) {
 }
 let adding = Promise.resolve(); // one batch at a time
 /* Runs `one(file, small, src)` for each picture. `have` holds the files already added, so dropping a folder twice is harmless.
-   Resolves to the number added. */
-function addFiles(files, have, one, progress) {
+   `again(src, file)` hears about those. Resolves to the number added. */
+function addFiles(files, have, one, progress, again) {
   return adding = adding.then(async () => {
     const list = files.filter(isImage); let n = 0, dup = 0, bad = 0, heic = false, full = false;
-    if (!list.length) { toast(files.length ? 'Those files aren\'t images' : 'No images found'); return 0; }
+    if (!list.length) { toast(files.some(f => /\.zip$/i.test(f.name)) ? 'Extract the zip first, then add the folder' : files.length ? 'Those files aren\'t images' : 'No images found'); return 0; }
     const known = await have().catch(() => new Set());
     for (const [i, f] of list.entries()) {
-      const src = `${f.name}|${f.size}|${f.lastModified}`; if (known.has(src)) { dup++; continue; }
+      const src = `${f.name}|${f.size}|${f.lastModified}`; if (known.has(src)) { dup++; if (again) await again(src, f); continue; }
       progress(`Adding image ${i + 1} of ${list.length}…`);
       let s; try { s = await shrink(f); } catch (e) { bad++; heic = heic || /hei[cf]/i.test(f.type + f.name); continue; }
       try { await one(f, s, src); } catch (e) { full = true; break; }
@@ -519,17 +519,22 @@ async function addDrawings(files) {
   if (view === 'gallery') renderGallery();
   if (n && P.set.autoUp && Drive.token()) uploadPending(false);
 }
-const DROPS = {refs: ['Drop to add to References', f => Refs.add(f)], gallery: ['Drop to add to your Gallery', addDrawings]};
+const DROPS = {refs: [() => `Drop to add to ${Refs.place()}`, f => Refs.add(f)], gallery: [() => 'Drop to add to your Gallery', addDrawings]};
 function pickImages() { const f = $('up-file'); f.value = ''; f.click(); }
 $('up-file').onchange = e => { const d = DROPS[view], files = [...e.target.files]; if (d && files.length) d[1](files); };
+$('rf-updir').onclick = () => { const f = $('up-dir'); f.value = ''; f.click(); };
+$('up-dir').onchange = e => { const files = [...e.target.files]; if (files.length) Refs.add(files); };
 $('ga-up').onclick = $('rf-up').onclick = pickImages;
+/* The folder a file came in, like "Portraits/Light", or ''. Dropped files don't carry it, so dropped() notes it. */
+const dirs = new WeakMap();
+const dirOf = f => dirs.has(f) ? dirs.get(f) : (f.webkitRelativePath || '').split('/').slice(0, -1).join('/');
 /* The files in a drop, including those inside folders. The entries must be read before the event ends. */
 async function dropped(dt) {
   const files = [...dt.files], entries = [...dt.items].filter(i => i.kind === 'file').map(i => i.webkitGetAsEntry && i.webkitGetAsEntry());
   if (!entries.some(e => e && e.isDirectory)) return files;
   const out = [];
   const walk = async e => {
-    if (e.isFile) { const f = await new Promise(r => e.file(r, () => r(null))); if (f) out.push(f); return; }
+    if (e.isFile) { const f = await new Promise(r => e.file(r, () => r(null))); if (f) { dirs.set(f, e.fullPath.split('/').slice(1, -1).join('/')); out.push(f); } return; }
     const rd = e.createReader(); let part;
     do { part = await new Promise(r => rd.readEntries(r, () => r([]))); for (const x of part) await walk(x); } while (part.length);
   };
@@ -546,7 +551,7 @@ async function dropped(dt) {
     if (!has(e, 'Files')) return;
     e.preventDefault(); const d = target(); // elsewhere a dropped file would replace the app with the picture
     e.dataTransfer.dropEffect = d ? 'copy' : 'none';
-    if (d) $('drop-t').textContent = d[0]; $('drop').hidden = !d;
+    if (d) $('drop-t').textContent = d[0](); $('drop').hidden = !d;
   });
   document.addEventListener('dragleave', e => { if (!e.relatedTarget) $('drop').hidden = true; });
   document.addEventListener('drop', async e => {

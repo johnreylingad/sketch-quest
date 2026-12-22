@@ -26,7 +26,8 @@ const Refs = (() => {
     };
   })();
 
-  /* Pictures added in the app: {id, name, ts, blob, driveId, src}. They have their own database, so adding it
+  /* Pictures added in the app: {id, name, ts, blob, dir, move, driveId, src}. `move` means its
+     folder changed and Drive doesn't know yet. They have their own database, so adding it
      never has to wait for another open tab. `ups` holds the same entries without the picture itself. */
   const upDb = (() => {
     let p = null;
@@ -48,7 +49,7 @@ const Refs = (() => {
   let files = [], shared = [], ready = null, listed = false, loadErr = '';
   function combine() { // files: everything in the library, newest first
     const onDrive = new Set([...ups.values()].map(u => u.driveId));
-    files = [...[...ups.values()].map(u => ({id: u.id, name: u.name, at: new Date(u.ts).toISOString(), link: '', up: true})), ...shared.filter(f => !onDrive.has(f.id))].sort((a, b) => a.at < b.at ? 1 : -1);
+    files = [...[...ups.values()].map(u => ({id: u.id, name: u.name, at: new Date(u.ts).toISOString(), link: '', dir: u.dir || '', up: true})), ...shared.filter(f => !onDrive.has(f.id))].sort((a, b) => a.at < b.at ? 1 : -1);
   }
   const blank = id => ({id, g: [], r: 0, t: 0, f: 0, ft: 0, c: {}, l: 0});
   const rec = id => { let r = recs.get(id); if (!r) recs.set(id, r = blank(id)); return r; };
@@ -104,15 +105,15 @@ const Refs = (() => {
     // reading the folder first tells apart "not shared" and "empty"
     const f = await (await gget(`${API}/${folder}?fields=id,mimeType&key=${encodeURIComponent(key)}`)).json();
     if (f.mimeType !== 'application/vnd.google-apps.folder') throw new Error('That link is a file, not a folder.');
-    const out = [], todo = [[folder, 0]], seen = new Set([folder]);
+    const out = [], todo = [[folder, []]], seen = new Set([folder]);
     while (todo.length) {
-      const [id, depth] = todo.shift(); let page = '';
+      const [id, path] = todo.shift(); let page = '';
       do {
         const q = encodeURIComponent(`'${id}' in parents and trashed=false`);
         const r = await (await gget(`${API}?q=${q}&pageSize=1000&fields=nextPageToken,files(id,name,mimeType,createdTime,thumbnailLink)&key=${encodeURIComponent(key)}${page ? '&pageToken=' + encodeURIComponent(page) : ''}`)).json();
         for (const x of r.files || []) {
-          if (x.mimeType === 'application/vnd.google-apps.folder') { if (depth < 3 && !seen.has(x.id)) { seen.add(x.id); todo.push([x.id, depth + 1]); } }
-          else if (/^image\//.test(x.mimeType) && !seen.has(x.id)) { seen.add(x.id); out.push({id: x.id, name: x.name, at: x.createdTime, link: /^https:\/\//.test(x.thumbnailLink || '') ? x.thumbnailLink : ''}); }
+          if (x.mimeType === 'application/vnd.google-apps.folder') { if (path.length < 6 && x.name !== '__MACOSX' && !seen.has(x.id)) { seen.add(x.id); todo.push([x.id, [...path, x.name.replace(/\//g, '-')]]); } }
+          else if (/^image\//.test(x.mimeType) && !x.name.startsWith('._') && !seen.has(x.id)) { seen.add(x.id); out.push({id: x.id, name: x.name, dir: path.join('/'), at: x.createdTime, link: /^https:\/\//.test(x.thumbnailLink || '') ? x.thumbnailLink : ''}); }
         }
         page = r.nextPageToken || '';
       } while (page);
@@ -239,12 +240,16 @@ const Refs = (() => {
   /* ---------- pictures added in the app ---------- */
   const pending = () => [...ups.values()].filter(u => !u.driveId).length;
   async function add(list) {
-    await init();
+    await init(); const base = dir; let moved = 0;
+    const into = f => [base, dirOf(f)].filter(Boolean).join('/');
     const n = await addFiles(list, async () => new Set([...ups.values()].map(u => u.src).filter(Boolean)), async (f, s, src) => {
-      const u = {id: 'u' + Date.now().toString(36) + Math.random().toString(36).slice(2, 8), name: plainName(f) || 'Reference', ts: Date.now(), blob: s.blob, driveId: '', src};
+      const u = {id: 'u' + Date.now().toString(36) + Math.random().toString(36).slice(2, 8), name: plainName(f) || 'Reference', ts: Date.now(), blob: s.blob, dir: into(f), driveId: '', src};
       await upDb.put(u); keep(u); await keepThumb(u.id, s.canvas);
-    }, status);
-    if (!n) return;
+    }, status, async (src, f) => { // added loose before, and now again with its folder
+      const old = [...ups.values()].find(u => u.src === src); if (!old || old.dir || !into(f)) return;
+      const u = await upDb.get(old.id); if (!u) return; u.dir = into(f); u.move = 1; await upDb.put(u); keep(u); moved++;
+    });
+    if (!n && !moved) return;
     editing = false; combine(); draw(); syncUps(); analyze();
   }
   const gone = new Set(); // deleted during this visit, so a sync already under way doesn't bring them back
@@ -257,7 +262,7 @@ const Refs = (() => {
     return upBusy = doSyncUps().finally(() => { upBusy = null; draw(); if (upAgain) { upAgain = false; syncUps(); } });
   }
   async function doSyncUps() {
-    await init(); let got = 0;
+    await init(); let got = 0; const made = new Map();
     try {
       const todo = new Map();
       for (const f of await Drive.listRefs()) {
@@ -265,16 +270,18 @@ const Refs = (() => {
         if (f.trashed) { if (mine && mine.driveId === f.id) await drop(id); }
         else if (!mine) { if (!gone.has(id)) todo.set(id, f); }
         else if (!mine.driveId) await linkUp(id, f.id); // uploaded before, but the answer got lost
+        else if (mine.driveId === f.id && mine.move) { const d = mine.dir; await Drive.moveRef(f, d, made); await patch(id, u => { if (u.dir === d) u.move = 0; }); }
+        else if (mine.driveId === f.id && (f.description || '') !== (mine.dir || '')) await patch(id, u => { u.dir = f.description || ''; });
       }
       for (const [id, f] of todo) {
         const blob = await Drive.download(f.id); if (gone.has(id)) continue;
-        const u = {id, name: f.name.replace(/\.jpg$/, ''), ts: Date.parse(f.createdTime) || Date.now(), blob, driveId: f.id};
+        const u = {id, name: f.name.replace(/\.jpg$/, ''), ts: Date.parse(f.createdTime) || Date.now(), blob, dir: f.description || '', driveId: f.id};
         await upDb.put(u); keep(u); try { await keepThumb(id, await decode(blob)); } catch (e) {}
         if (++got % 12 === 0) { combine(); draw(); }
       }
       for (const u of [...ups.values()].filter(x => !x.driveId)) {
         const full = await upDb.get(u.id); if (!full) continue;
-        const f = await Drive.uploadRef(full.blob, u.name + '.jpg', u.id);
+        const f = await Drive.uploadRef(full.blob, u.name + '.jpg', u.id, u.dir || '', made);
         if (ups.has(u.id)) await linkUp(u.id, f.id); else await Drive.trash(f.id); // deleted during the upload
         paintInfo();
       }
@@ -282,7 +289,8 @@ const Refs = (() => {
     } catch (e) { upErr = e.auth ? '' : e.message === 'Failed to fetch' ? 'Could not reach Google Drive.' : e.message; }
     combine(); if (got) analyze();
   }
-  async function linkUp(id, driveId) { const u = await upDb.get(id); if (!u) return; u.driveId = driveId; await upDb.put(u); keep(u); }
+  async function patch(id, change) { const u = await upDb.get(id); if (!u) return; change(u); await upDb.put(u); keep(u); }
+  const linkUp = (id, driveId) => patch(id, u => { u.driveId = driveId; });
   function removeUps(ids, then) {
     const n = ids.length, onDrive = ids.some(id => (ups.get(id) || {}).driveId);
     ask(n === 1 ? 'Delete this picture?' : `Delete ${n} pictures?`, onDrive ? `Removed from all your devices. Google Drive keeps ${n === 1 ? 'it' : 'them'} in its trash for 30 days.` : 'This can\'t be undone.', async () => {
@@ -426,6 +434,7 @@ const Refs = (() => {
     const next = i >= 0 ? list[i + 1] : null, prev = i > 0 ? list[i - 1] : null, r = rec(id), n = drawn(id);
     sheet(f.name, `<div class="rfv"><div><div class="big1"><img alt="${esc(f.name)}"></div></div><div>
       <p><b>${n ? `Drawn ${n}\u00d7` : 'Never drawn'}</b>${n ? `<span class="mut">, last ${ago(r.l)}</span>` : ''}</p>
+      ${f.dir ? `<p class="mut small">Folder: ${esc(f.dir.split('/').map(dirName).join(' / '))}</p>` : ''}
       <div class="row"><button class="btn" id="rv-fav" aria-pressed="${!!r.f}"></button><button class="btn" id="rv-draw">Draw this</button></div>
       <div id="rv-tags"></div></div></div>`,
       `<button class="btn" id="rv-prev" ${prev ? '' : 'disabled'}>Previous</button><button class="btn" id="rv-next" ${next ? '' : 'disabled'}>Next</button>${f.up ? '<button class="btn" id="rv-del">Delete</button>' : ''}${r.r ? '' : '<button class="btn pri" id="rv-ok">Tags look right</button>'}`);
@@ -488,19 +497,49 @@ const Refs = (() => {
   const MONTH = 30 * 864e5;
   const SHOW = [['all', 'All', () => true], ['new', 'Needs review', id => !rec(id).r], ['fav', 'Favorites', id => !!rec(id).f], ['never', 'Never drawn', id => !drawn(id)], ['once', 'Drawn once', id => drawn(id) === 1],
     ['many', 'Drawn several times', id => drawn(id) > 1], ['old', 'Not drawn in 30 days', id => rec(id).l < Date.now() - MONTH]];
+  /* ---------- folders ---------- */
+  let dir = ''; // the open folder, like "Portraits/Light"
+  const within = (f, d) => !d || f.dir === d || (f.dir || '').startsWith(d + '/');
+  const lastPart = d => d.slice(d.lastIndexOf('/') + 1);
+  /* Tidies names of downloaded packs, like "UTF-8''Expressions_RachelBradley". */
+  const dirName = d => { let s = lastPart(d); if (/^UTF-8''/i.test(s)) { s = s.slice(7); try { s = decodeURIComponent(s); } catch (e) {} } return s.replace(/_+/g, ' ').trim() || lastPart(d); };
+  const place = () => dir ? `"${dirName(dir)}"` : 'References';
+  /* The folders directly inside d, each with everything below it. */
+  function subDirs(d) {
+    const m = new Map();
+    for (const f of files) if (f.dir && f.dir !== d && within(f, d)) { const k = (d ? d + '/' : '') + f.dir.slice(d ? d.length + 1 : 0).split('/')[0]; m.has(k) ? m.get(k).push(f) : m.set(k, [f]); }
+    const l = [...m];
+    // unzipping often puts a folder inside a folder of the same pictures, so skip through those
+    if (d && l.length === 1 && l[0][1].length === files.filter(f => within(f, d)).length) return subDirs(l[0][0]);
+    return l.sort((a, b) => dirName(a[0]).localeCompare(dirName(b[0]), undefined, {numeric: true}));
+  }
+  function goDir(d) { dir = d; shown = 60; sel.clear(); draw(); }
+  function drawDirs() {
+    if (dir && listed && !files.some(f => within(f, dir))) dir = '';
+    const l = subDirs(dir), parts = dir ? dir.split('/') : [], box = $('rf-dirs'), key = JSON.stringify([dir, l.map(([d, x]) => [d, x.length, x[0].id])]);
+    $('rf-path').hidden = !dir; box.hidden = !l.length;
+    $('rf-path').innerHTML = [['', 'All folders'], ...parts.map((p, i) => { const d = parts.slice(0, i + 1).join('/'); return [d, dirName(d)]; })]
+      .map(([d, n]) => d === dir ? `<span>${esc(n)}</span>` : `<button class="link" data-d="${esc(d)}">${esc(n)}</button><span class="mut">/</span>`).join('');
+    $('rf-path').querySelectorAll('button').forEach(b => b.onclick = () => goDir(b.dataset.d));
+    if (box._k === key) return; box._k = key;
+    box.innerHTML = l.map(([d, x]) => `<button class="fd" data-d="${esc(d)}" data-id="${esc(x[0].id)}" title="${esc(dirName(d))}"><img alt=""><span><b>${esc(dirName(d))}</b><small>${x.length} picture${x.length === 1 ? '' : 's'}</small></span></button>`).join('');
+    fill(box, l.map(([, x]) => x[0]));
+    box.querySelectorAll('.fd').forEach(b => b.onclick = () => goDir(b.dataset.d));
+  }
   function filtered() {
     const test = (SHOW.find(s => s[0] === only) || SHOW[0])[2], words = q.toLowerCase().split(/\s+/).filter(Boolean);
     return files.filter(f => {
+      if (!within(f, dir)) return false;
       const g = rec(f.id).g; for (const t of inc) if (!g.includes(t)) return false; for (const t of exc) if (g.includes(t)) return false;
       if (!test(f.id)) return false; if (!words.length) return true;
-      const hay = f.name.toLowerCase() + ' ' + g.map(t => tags.get(t)).filter(t => t && !t.del).map(t => t.name.toLowerCase()).join(' ');
+      const hay = (f.name + ' ' + (f.dir || '').split('/').map(dirName).join(' ')).toLowerCase() + ' ' + g.map(t => tags.get(t)).filter(t => t && !t.del).map(t => t.name.toLowerCase()).join(' ');
       return words.every(w => hay.includes(w));
     });
   }
   function fill(root, list) {
     const by = new Map(list.map(f => [f.id, f]));
     const go = el => { const f = by.get(el.dataset.id); if (f) paint(el.querySelector('img'), f, 400); };
-    const els = root.querySelectorAll('.rf[data-id]');
+    const els = root.querySelectorAll('[data-id]');
     if (!('IntersectionObserver' in window)) return els.forEach(go);
     const io = new IntersectionObserver(es => es.forEach(e => { if (e.isIntersecting) { io.unobserve(e.target); go(e.target); } }), {rootMargin: '300px'});
     els.forEach(e => io.observe(e));
@@ -528,10 +567,10 @@ const Refs = (() => {
     $('rf-setup').hidden = !setupOn; $('rf-main').hidden = $('rf-tags').hidden = $('rf-refresh').hidden = $('rf-select').hidden = setupOn;
     $('rf-intro').hidden = !setupOn || editing; $('rf-change').textContent = configured() ? 'Change folder or key' : 'Connect a shared Drive folder'; $('rf-cancel').hidden = !editing;
     $('rf-selbar').hidden = !selecting || setupOn; if (setupOn) return;
-    paintInfo(); paintStatus();
+    paintInfo(); paintStatus(); drawDirs();
     for (const s of [inc, exc]) for (const id of s) if (!tags.get(id) || tags.get(id).del) s.delete(id);
     seg2();
-    const count = new Map(); files.forEach(f => rec(f.id).g.forEach(t => count.set(t, (count.get(t) || 0) + 1)));
+    const count = new Map(); files.filter(f => within(f, dir)).forEach(f => rec(f.id).g.forEach(t => count.set(t, (count.get(t) || 0) + 1)));
     $('rf-chips').innerHTML = REF_GROUPS.map(g => { const l = liveTags().filter(t => t.group === g && (count.get(t.id) || inc.has(t.id) || exc.has(t.id))); return l.length ? `<div class="tgroup"><b>${g}</b><div class="tchips">${l.map(t => `<button class="tc ${inc.has(t.id) ? 'in' : exc.has(t.id) ? 'out' : ''}" data-t="${esc(t.id)}" aria-label="${esc(t.name)}${inc.has(t.id) ? ', included' : exc.has(t.id) ? ', left out' : ''}">${esc(t.name)} <small>${count.get(t.id) || 0}</small></button>`).join('')}</div></div>` : ''; }).join('') || '<p class="mut small mt">Tags show up here once your pictures have some.</p>';
     $('rf-chips').querySelectorAll('.tc').forEach(b => b.onclick = () => { const t = b.dataset.t; if (inc.has(t)) { inc.delete(t); exc.add(t); } else if (exc.has(t)) exc.delete(t); else inc.add(t); shown = 60; draw(); });
     $('rf-fcount').hidden = !(inc.size + exc.size); $('rf-fcount').textContent = [...[...inc].map(t => tags.get(t).name), ...[...exc].map(t => 'not ' + tags.get(t).name)].join(', ');
@@ -617,5 +656,5 @@ const Refs = (() => {
     await refresh(); await syncUps(); await sync(); analyze();
   }
   const render = () => init().then(draw);
-  return {start, render, add, sync: async () => { await syncUps(); await sync(); }, _t: {mergeRec, parseFolder, stem}};
+  return {start, render, add, place, sync: async () => { await syncUps(); await sync(); }, _t: {mergeRec, parseFolder, stem}};
 })();

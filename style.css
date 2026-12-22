@@ -321,6 +321,15 @@ textarea{min-height:80px;font-size:13px!important;font-family:ui-monospace,monos
 
 /* adding pictures */
 .droptip{margin-top:4px}
-@media not all and (hover:hover) and (pointer:fine){.droptip{display:none}}
+@media not all and (hover:hover) and (pointer:fine){.droptip,.finepointer{display:none}}
 .drop{position:fixed;inset:12px;z-index:20;border:4px dashed var(--acc);border-radius:24px;background:rgba(255,255,255,.9);display:grid;place-items:center;text-align:center;padding:20px;pointer-events:none}
 .drop b{font:800 clamp(24px,4vw,38px)/1.2 "Bricolage Grotesque",sans-serif}
+.dirs{display:grid;grid-template-columns:repeat(auto-fill,minmax(200px,1fr));gap:10px;margin-top:14px}
+.fd{display:grid;grid-template-columns:56px minmax(0,1fr);gap:10px;align-items:center;text-align:left;padding:0 10px 0 0;border:1px solid var(--line);border-radius:14px;overflow:hidden;background:var(--p1)}
+.fd:hover{background:var(--p2)}
+.fd img{width:56px;height:64px;object-fit:cover;background:var(--p2);display:block}
+.fd b{display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;overflow-wrap:anywhere;font-size:14px;line-height:1.25}
+.fd small{color:var(--mut)}
+.crumbs{display:flex;flex-wrap:wrap;align-items:center;gap:0 8px;margin-top:10px;font-weight:800}
+.crumbs .link{margin:0;font-size:16px}
+@media(max-width:560px){.dirs{display:flex;overflow-x:auto;scrollbar-width:none;margin-right:-16px;padding-right:16px}.fd{flex:none;width:200px}}
