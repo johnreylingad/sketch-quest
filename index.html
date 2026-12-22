@@ -28,6 +28,7 @@
  <symbol id="i-cloud" viewBox="0 0 24 24"><path fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round" d="M7 18a4 4 0 0 1-.5-8A6 6 0 0 1 18 9a4.5 4.5 0 0 1-.5 9z"/></symbol>
  <symbol id="i-dice" viewBox="0 0 24 24"><rect x="3.5" y="3.5" width="17" height="17" rx="4" fill="none" stroke="currentColor" stroke-width="2"/><circle cx="8.5" cy="8.5" r="1.5" fill="currentColor"/><circle cx="15.5" cy="15.5" r="1.5" fill="currentColor"/><circle cx="12" cy="12" r="1.5" fill="currentColor"/></symbol>
  <symbol id="i-star" viewBox="0 0 24 24"><path fill="currentColor" d="M12 2.5l2.9 6.1 6.6.8-4.9 4.6 1.3 6.6L12 17.3l-5.9 3.3 1.3-6.6-4.9-4.6 6.6-.8z"/></symbol>
+ <symbol id="i-heart" viewBox="0 0 24 24"><path d="M12 20.5C5 15.5 3 12 3 8.8A4.8 4.8 0 0 1 12 6.6a4.8 4.8 0 0 1 9 2.2c0 3.2-2 6.7-9 11.7z" stroke="currentColor" stroke-width="2" stroke-linejoin="round"/></symbol>
  <symbol id="i-badge" viewBox="0 0 24 24"><circle cx="12" cy="9" r="6" fill="none" stroke="currentColor" stroke-width="2"/><path fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round" d="M8.5 14L7 22l5-3 5 3-1.5-8"/></symbol>
 </svg>
 
@@ -35,6 +36,7 @@
  <a href="#home" data-v="home" class="brand"><svg><use href="#i-pencil"/></svg>Sketch Quest</a>
  <a href="#journey" data-v="journey">Journey</a>
  <a href="#tools" data-v="tools">Tools</a>
+ <a href="#refs" data-v="refs">References</a>
  <a href="#gallery" data-v="gallery">Gallery</a>
  <a href="#badges" data-v="badges">Badges</a>
  <a href="#stats" data-v="stats">Stats</a>
@@ -161,9 +163,50 @@
    <span class="sttime" id="st-time">0:30</span>
    <button class="btn" id="st-pause">Pause</button>
    <button class="btn" id="st-next">Next</button>
+   <button class="btn pri" id="st-done" hidden>Done</button>
   </div>
   <div class="stageprog"><i id="st-prog"></i></div>
   <div class="stagebody" id="st-body"></div>
+ </div>
+</section>
+
+<!-- REFERENCES -->
+<section id="v-refs" class="view">
+ <div class="band"><div class="wrap">
+  <div class="ghead">
+   <h1>References</h1>
+   <div class="gbtns" id="rf-btns" hidden>
+    <button class="btn" id="rf-tags">Tags</button>
+    <button class="btn" id="rf-refresh">Check for new</button>
+    <button class="btn" id="rf-select">Select</button>
+   </div>
+  </div>
+  <div class="card mt" id="rf-setup" hidden>
+   <h3>Connect your References folder</h3>
+   <p class="mut">Upload reference photos to a folder in Google Drive and share only that folder by link. The app then shows its pictures here. The key and the link are saved on this device only.</p>
+   <label class="fld">Folder link <input id="rf-folder" placeholder="https://drive.google.com/drive/folders/..." autocomplete="off"></label>
+   <label class="fld">Google API key <input id="rf-key" placeholder="AIza..." autocomplete="off"></label>
+   <p class="small mut mt">The steps are in the <a href="https://github.com/johnreylingad/sketch-quest#reference-photos-setup" target="_blank" rel="noopener">README</a>.</p>
+   <div class="row"><button class="btn pri" id="rf-save">Connect folder</button><button class="btn" id="rf-cancel" hidden>Cancel</button></div>
+  </div>
+  <div id="rf-main" hidden>
+   <p class="mut" id="rf-info"></p>
+   <div class="rfstat" id="rf-stat" hidden><span id="rf-stattxt"></span><button class="btn" id="rf-statbtn" hidden></button><div class="ring" id="rf-ring" hidden><i id="rf-bar"></i></div></div>
+   <input id="rf-q" type="search" placeholder="Search tags or file names" aria-label="Search references">
+   <button class="btn" id="rf-find" hidden></button>
+   <div class="seg" id="rf-show" role="group" aria-label="Show"></div>
+   <details id="rf-filters"><summary>Filter by tags <span id="rf-fcount" class="tag" hidden></span></summary>
+    <p class="small mut">Tap once to include a tag, again to leave it out, and a third time to clear it.</p>
+    <div id="rf-chips"></div></details>
+   <div class="drawbar"><span id="rf-n"></span><button class="link" id="rf-clear" hidden>Clear filters</button><button class="btn pri" id="rf-draw"><svg><use href="#i-pencil"/></svg>Draw these</button></div>
+   <div class="grid" id="rf-grid"></div>
+   <div class="row"><button class="btn" id="rf-more" hidden>Show more</button></div>
+   <button class="link" id="rf-change">Change folder or key</button>
+  </div>
+ </div></div>
+ <div class="selbar" id="rf-selbar" hidden>
+  <b id="rf-seln"></b>
+  <button class="btn" id="rf-selall">Select all</button><button class="btn" id="rf-seltag">Edit tags</button><button class="btn" id="rf-selok">Mark reviewed</button><button class="btn pri" id="rf-seldraw">Draw</button>
  </div>
 </section>
 
@@ -300,6 +343,13 @@
  </div>
 </div>
 
+<!-- sheet for reference photos: viewer, tag editor, matches, session setup -->
+<div class="sheet" id="sheet" hidden role="dialog" aria-modal="true" aria-labelledby="sh-t">
+ <div class="shbar"><b id="sh-t"></b><button class="btn" id="sh-x">Close</button></div>
+ <div class="shbody" id="sh-b"></div>
+ <div class="shfoot" id="sh-f" hidden></div>
+</div>
+
 <div class="modal" id="modal" hidden><div class="mbox" role="dialog" aria-modal="true" aria-labelledby="m-t">
  <h3 id="m-t"></h3><p id="m-b" class="mut"></p>
  <div class="row end"><button class="btn" id="m-no">Cancel</button><button class="btn pri" id="m-yes">Yes</button></div>
@@ -311,6 +361,9 @@
 <script src="poses.js"></script>
 <script src="scan.js"></script>
 <script src="drive.js"></script>
+<script src="ref-tags.js"></script>
+<script src="ref-vectors.js"></script>
+<script src="refs.js"></script>
 <script src="app.js"></script>
 </body>
 </html>

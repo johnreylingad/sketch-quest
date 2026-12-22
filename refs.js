@@ -1,0 +1,533 @@
+/* Reference photos: lists a link-shared Google Drive folder, tags the pictures on this device,
+   and runs drawing sessions from them. Uses helpers from app.js ($, esc, ask, toast, seg, runStage...). */
+const Refs = (() => {
+  const $ = id => document.getElementById(id);
+  const K = {folder: 'sq.ref.folder', key: 'sq.ref.key', dev: 'sq.ref.dev', busy: 'sq.ref.busy'};
+  const get = k => { try { return localStorage.getItem(k) || ''; } catch (e) { return ''; } };
+  const set = (k, v) => { try { v ? localStorage.setItem(k, v) : localStorage.removeItem(k); } catch (e) {} };
+  const API = 'https://www.googleapis.com/drive/v3/files';
+  const DATA = 'sketch-quest-references.json', VECS = 'sketch-quest-reference-vectors.json';
+  const dev = () => { let d = get(K.dev); if (!d) { d = Math.random().toString(36).slice(2, 10); set(K.dev, d); } return d; };
+
+  /* ---------- storage on this device ---------- */
+  const db = (() => {
+    let p = null;
+    const open = () => p || (p = new Promise((res, rej) => {
+      const r = indexedDB.open('sketchquest-refs', 1);
+      r.onupgradeneeded = () => { for (const s of ['recs', 'vecs', 'thumbs', 'tags', 'kv']) r.result.createObjectStore(s, {keyPath: 'id'}); };
+      r.onsuccess = () => res(r.result); r.onerror = () => { p = null; rej(r.error); };
+    }));
+    const tx = async (store, mode, fn) => { const d = await open(); return new Promise((res, rej) => { const t = d.transaction(store, mode), o = fn(t.objectStore(store)); t.oncomplete = () => res(o && o.result); t.onerror = t.onabort = () => rej(t.error); }); };
+    return {
+      put: (s, v) => tx(s, 'readwrite', o => { for (const x of [].concat(v)) o.put(x); }),
+      get: (s, id) => tx(s, 'readonly', o => o.get(id)),
+      all: s => tx(s, 'readonly', o => o.getAll())
+    };
+  })();
+
+  /* recs: what you did with each picture. {id, g: tag ids, r: reviewed, t: time of last tag edit,
+     f: favorite, ft: its time, c: {device: times drawn}, l: last drawn}. Counts are kept per device
+     so that two devices drawing the same picture add up instead of overwriting each other. */
+  const recs = new Map(), vecs = new Map(), tags = new Map(), thumbUrl = new Map();
+  let files = [], ready = null, listed = false, loadErr = '';
+  const blank = id => ({id, g: [], r: 0, t: 0, f: 0, ft: 0, c: {}, l: 0});
+  const rec = id => { let r = recs.get(id); if (!r) recs.set(id, r = blank(id)); return r; };
+  const drawn = id => Object.values(rec(id).c).reduce((a, b) => a + b, 0);
+  const liveTags = () => [...tags.values()].filter(t => !t.del);
+  const hasTag = (id, tag) => rec(id).g.includes(tag);
+  const tagVecs = t => (t.v || []).map(RefScore.dec);
+  const forScoring = () => liveTags().map(t => ({id: t.id, vecs: t.v ? tagVecs(t) : null}));
+
+  function init() {
+    return ready || (ready = (async () => {
+      for (const t of REF_TAGS) tags.set(t.id, {id: t.id, name: t.name, group: t.group, t: 0, del: 0});
+      try {
+        for (const r of await db.all('recs')) recs.set(r.id, r);
+        for (const v of await db.all('vecs')) if (v.m === REF_MODEL) vecs.set(v.id, v.v);
+        for (const t of await db.all('tags')) tags.set(t.id, t);
+        const f = await db.get('kv', 'files'); if (f && f.folder === get(K.folder)) files = f.v;
+      } catch (e) { loadErr = 'This browser is blocking storage, so tags and counts can\'t be saved here.'; }
+    })());
+  }
+  function saveRecs(ids) { db.put('recs', ids.map(rec)).catch(() => {}); syncSoon(); }
+  function saveTag(t) { t.t = Date.now(); tags.set(t.id, t); db.put('tags', t).catch(() => {}); syncSoon(); }
+  function setTag(ids, tag, on) {
+    const now = Date.now(), ch = ids.filter(id => hasTag(id, tag) !== on);
+    for (const id of ch) { const r = rec(id); r.g = on ? [...r.g, tag] : r.g.filter(x => x !== tag); r.t = now; }
+    if (ch.length) saveRecs(ch);
+  }
+  function setReviewed(ids) { const now = Date.now(); for (const id of ids) { const r = rec(id); r.r = 1; r.t = now; } saveRecs(ids); }
+  function setFav(id, on) { const r = rec(id); r.f = on ? 1 : 0; r.ft = Date.now(); saveRecs([id]); }
+  function markDrawn(id) { const r = rec(id), d = dev(); r.c[d] = (r.c[d] || 0) + 1; r.l = Date.now(); saveRecs([id]); }
+
+  /* ---------- the shared Drive folder ---------- */
+  const configured = () => !!(get(K.folder) && get(K.key));
+  function parseFolder(s) {
+    s = s.trim(); const m = s.match(/folders\/([\w-]{10,})/) || s.match(/[?&]id=([\w-]{10,})/) || s.match(/^([\w-]{15,})$/);
+    return m ? m[1] : '';
+  }
+  async function gget(url) {
+    let res; try { res = await fetch(url); } catch (e) { const x = new Error('Could not reach Google Drive. Check your connection.'); x.net = true; throw x; }
+    if (res.ok) return res;
+    let m = ''; try { m = (await res.json()).error.message || ''; } catch (e) {}
+    let msg = 'Google Drive said: ' + (m || res.status);
+    if (/API key not valid|API_KEY_INVALID/i.test(m)) msg = 'Google says that API key isn\'t valid. Check that you copied all of it.';
+    else if (/referer|referrer/i.test(m)) msg = 'That API key doesn\'t allow this website. Add this site under the key\'s website restrictions.';
+    else if (/has not been used|disabled|blocked/i.test(m)) msg = 'The Google Drive API isn\'t allowed for that key yet. Turn on the Drive API in the same project, wait a few minutes and try again.';
+    else if (res.status === 404) msg = 'That folder can\'t be opened. Set it to "Anyone with the link" in Google Drive.';
+    else if (res.status === 403 || res.status === 429) msg = 'Google Drive is limiting downloads right now. Try again in a while.';
+    const x = new Error(msg); x.status = res.status; throw x;
+  }
+  async function listFolder(folder, key) {
+    // reading the folder first tells apart "not shared" and "empty"
+    const f = await (await gget(`${API}/${folder}?fields=id,mimeType&key=${encodeURIComponent(key)}`)).json();
+    if (f.mimeType !== 'application/vnd.google-apps.folder') throw new Error('That link is a file, not a folder.');
+    const out = [], todo = [[folder, 0]], seen = new Set([folder]);
+    while (todo.length) {
+      const [id, depth] = todo.shift(); let page = '';
+      do {
+        const q = encodeURIComponent(`'${id}' in parents and trashed=false`);
+        const r = await (await gget(`${API}?q=${q}&pageSize=1000&fields=nextPageToken,files(id,name,mimeType,createdTime,thumbnailLink)&key=${encodeURIComponent(key)}${page ? '&pageToken=' + encodeURIComponent(page) : ''}`)).json();
+        for (const x of r.files || []) {
+          if (x.mimeType === 'application/vnd.google-apps.folder') { if (depth < 3 && !seen.has(x.id)) { seen.add(x.id); todo.push([x.id, depth + 1]); } }
+          else if (/^image\//.test(x.mimeType) && !seen.has(x.id)) { seen.add(x.id); out.push({id: x.id, name: x.name, at: x.createdTime, link: /^https:\/\//.test(x.thumbnailLink || '') ? x.thumbnailLink : ''}); }
+        }
+        page = r.nextPageToken || '';
+      } while (page);
+    }
+    return out.sort((a, b) => a.at < b.at ? 1 : -1);
+  }
+  let refreshing = null;
+  function refresh(verbose) {
+    if (refreshing) return refreshing;
+    return refreshing = (async () => {
+      await init(); if (!configured()) return;
+      status('Checking your folder...');
+      try {
+        const folder = get(K.folder), old = new Set(files.map(f => f.id)), list = await listFolder(folder, get(K.key));
+        files = list; listed = true; loadErr = '';
+        db.put('kv', {id: 'files', folder, v: list}).catch(() => {});
+        const n = list.filter(f => !old.has(f.id)).length;
+        if (verbose || (n && old.size)) toast(n ? `${n} new reference${n === 1 ? '' : 's'}` : 'No new references');
+      } catch (e) { loadErr = e.message; }
+      status(''); draw();
+    })().finally(() => { refreshing = null; });
+  }
+
+  const sized = (f, px) => f.link ? f.link.replace(/=s\d+[^/]*$/, '') + '=s' + px : '';
+  const media = f => `${API}/${encodeURIComponent(f.id)}?alt=media&key=${encodeURIComponent(get(K.key))}`;
+  let linkReadable = true; // Google's preview links can be shown, but not always read by scripts
+  async function pixels(f, px) {
+    if (f.link && linkReadable) {
+      try { const r = await fetch(sized(f, px), {referrerPolicy: 'no-referrer'}); if (r.ok) return decode(await r.blob()); }
+      catch (e) { if (navigator.onLine !== false) linkReadable = false; }
+    }
+    return decode(await (await gget(media(f))).blob());
+  }
+  async function decode(blob) {
+    try { return await createImageBitmap(blob); } catch (e) {}
+    const u = URL.createObjectURL(blob);
+    try { const i = new Image(); i.src = u; await i.decode(); return i; }
+    catch (e) { const x = new Error('This picture\'s format can\'t be opened here.'); x.format = true; throw x; }
+    finally { URL.revokeObjectURL(u); }
+  }
+  const dims = i => [i.naturalWidth || i.width, i.naturalHeight || i.height];
+  function canvas(w, h) { const c = document.createElement('canvas'); c.width = w; c.height = h; const x = c.getContext('2d', {willReadFrequently: true}); x.fillStyle = '#fff'; x.fillRect(0, 0, w, h); x.imageSmoothingQuality = 'high'; return [c, x]; }
+  async function keepThumb(id, img) {
+    const [w, h] = dims(img), k = Math.min(1, 400 / Math.min(w, h)), [c, x] = canvas(Math.round(w * k), Math.round(h * k));
+    x.drawImage(img, 0, 0, c.width, c.height);
+    const blob = await new Promise(r => c.toBlob(r, 'image/jpeg', .8)); if (!blob) return;
+    if (!thumbUrl.has(id)) thumbUrl.set(id, URL.createObjectURL(blob));
+    db.put('thumbs', {id, blob}).catch(() => {});
+  }
+  function modelInput(img) {
+    const S = 256, [w, h] = dims(img), k = S / Math.min(w, h), [, x] = canvas(S, S);
+    x.drawImage(img, (S - w * k) / 2, (S - h * k) / 2, w * k, h * k);
+    return x.getImageData(0, 0, S, S).data;
+  }
+  /* Puts a picture into an <img>: saved copy, then Google's preview, then the file itself. */
+  async function paint(img, f, px, done) {
+    const small = px <= 400, tries = [];
+    const saved = async () => { if (!thumbUrl.has(f.id)) { const t = await db.get('thumbs', f.id).catch(() => null); if (t && !thumbUrl.has(f.id)) thumbUrl.set(f.id, URL.createObjectURL(t.blob)); } return thumbUrl.get(f.id); };
+    if (small) tries.push(saved);
+    if (f.link) tries.push(async () => sized(f, px));
+    tries.push(async () => { const b = await (await gget(media(f))).blob(); const u = URL.createObjectURL(b); setTimeout(() => URL.revokeObjectURL(u), 60000); return u; });
+    if (!small) tries.push(saved);
+    img.referrerPolicy = 'no-referrer';
+    for (const t of tries) {
+      let u = null; try { u = await t(); } catch (e) {}
+      if (!u) continue;
+      const ok = await new Promise(r => { img.onload = () => r(true); img.onerror = () => r(false); img.src = u; });
+      if (ok) { if (done) done(true); return; }
+    }
+    if (done) done(false);
+  }
+
+  /* ---------- the picture model ---------- */
+  const AI = (() => {
+    let w = null, n = 0, idle = null; const wait = new Map();
+    const stop = err => { if (w) w.terminate(); w = null; clearTimeout(idle); for (const p of wait.values()) p.rej(err || new Error('Stopped')); wait.clear(); };
+    function run(job, args) {
+      if (!w) {
+        w = new Worker('ref-worker.js', {type: 'module'});
+        w.onmessage = e => { const p = wait.get(e.data.id); if (!p) return; wait.delete(e.data.id); e.data.err ? p.rej(new Error(e.data.err)) : p.res(e.data.r); if (!wait.size) { clearTimeout(idle); idle = setTimeout(() => stop(), 30000); } };
+        w.onerror = e => { if (e.preventDefault) e.preventDefault(); stop(new Error('The tagging model could not start. Check your connection.')); };
+      }
+      clearTimeout(idle);
+      return new Promise((res, rej) => { const id = ++n; wait.set(id, {res, rej}); w.postMessage({id, job, args: {model: REF_MODEL, ...args}}); });
+    }
+    return {image: px => run('image', {px}), text: phrases => run('text', {phrases})};
+  })();
+
+  let working = false, failed = new Set(), aiErr = '', prog = null;
+  const waiting = () => files.filter(f => !vecs.has(f.id) && !failed.has(f.id));
+  function suggestFor(id) {
+    const r = rec(id); if (r.t || !vecs.has(id)) return false; // never touch tags you've edited
+    r.g = RefScore.suggest(RefScore.dec(vecs.get(id)), forScoring()); r.t = 1; return true;
+  }
+  async function analyze(force) {
+    if (working) return;
+    const byVec = files.filter(f => suggestFor(f.id)).map(f => f.id); if (byVec.length) saveRecs(byVec);
+    const todo = waiting(); if (!todo.length) { draw(); return; }
+    // If the browser closed the app while the model was starting, don't walk into the same crash again.
+    if (get(K.busy) && !force) { aiErr = 'Tagging didn\'t finish last time on this device.'; draw(); return; }
+    working = true; aiErr = ''; let inRow = 0, i = 0;
+    for (const f of todo) {
+      prog = {i, n: todo.length}; paintStatus();
+      let step = 'picture';
+      try {
+        const img = await pixels(f, 800); await keepThumb(f.id, img);
+        const px = modelInput(img); if (img.close) img.close();
+        step = 'model'; set(K.busy, '1');
+        const v = RefScore.enc(await AI.image(px)); set(K.busy, '');
+        vecs.set(f.id, v); vecsDirty = true; db.put('vecs', {id: f.id, m: REF_MODEL, v}).catch(() => {});
+        if (suggestFor(f.id)) saveRecs([f.id]);
+        inRow = 0;
+      } catch (e) {
+        if (step === 'model') { set(K.busy, ''); aiErr = 'Tag suggestions couldn\'t load. ' + (navigator.onLine === false ? 'You\'re offline.' : 'You can still tag by hand.'); break; }
+        if (e.net || e.status) { if (++inRow >= 3) { aiErr = e.message; break; } } else failed.add(f.id);
+      }
+      i++; if (i % 12 === 0) draw();
+    }
+    working = false; prog = null; draw(); syncSoon();
+  }
+
+  /* ---------- sync through the app's own files in Drive ---------- */
+  let vecsDirty = false, syncT = null, syncing = false, again = false, syncErr = '';
+  function mergeRec(a, b) {
+    const tag = b.t > a.t ? b : a, fav = b.ft > a.ft ? b : a, c = {...a.c};
+    for (const d in b.c) c[d] = Math.max(c[d] || 0, b.c[d]);
+    return {id: a.id, g: [...tag.g], r: tag.r, t: tag.t, f: fav.f, ft: fav.ft, c, l: Math.max(a.l, b.l)};
+  }
+  function clean(id, r) { // a synced file could be damaged, so only take what has the right shape
+    const n = x => Number.isFinite(x) ? x : 0, c = {};
+    if (!r || typeof r !== 'object') return null;
+    for (const d in r.c || {}) if (n(r.c[d]) > 0) c[d] = r.c[d];
+    return {id, g: Array.isArray(r.g) ? r.g.filter(x => typeof x === 'string') : [], r: r.r ? 1 : 0, t: n(r.t), f: r.f ? 1 : 0, ft: n(r.ft), c, l: n(r.l)};
+  }
+  const stable = o => JSON.stringify(o, (k, v) => v && typeof v === 'object' && !Array.isArray(v) ? Object.fromEntries(Object.entries(v).sort(([a], [b]) => a < b ? -1 : 1)) : v);
+  const snapshot = () => ({v: 1, recs: Object.fromEntries([...recs.values()].filter(r => r.t || r.ft || r.l).map(({id, ...r}) => [id, r])), tags: [...tags.values()].filter(t => t.t)});
+  function syncSoon() { if (!Drive.token()) return; clearTimeout(syncT); syncT = setTimeout(sync, 5000); }
+  async function sync() {
+    await init();
+    if (!Drive.token()) return; if (syncing) { again = true; return; }
+    syncing = true; clearTimeout(syncT);
+    try {
+      const far = await Drive.loadJson(DATA);
+      if (far && far.recs) {
+        const ch = [];
+        for (const id in far.recs) { const b = clean(id, far.recs[id]); if (!b) continue; const a = recs.get(id) || blank(id), m = mergeRec(a, b); if (stable(m) !== stable(a)) { recs.set(id, m); ch.push(m); } }
+        if (ch.length) await db.put('recs', ch);
+        for (const t of Array.isArray(far.tags) ? far.tags : []) {
+          if (!t || typeof t.id !== 'string' || typeof t.name !== 'string') continue;
+          const a = tags.get(t.id); if (!a || t.t > a.t) { const x = {id: t.id, name: t.name, group: REF_GROUPS.includes(t.group) ? t.group : 'My tags', t: +t.t || 1, del: t.del ? 1 : 0}; if (Array.isArray(t.v)) x.v = t.v.filter(s => typeof s === 'string'); tags.set(t.id, x); await db.put('tags', x); }
+        }
+      }
+      const mine = snapshot();
+      if (stable(mine) !== stable(far) && (far || Object.keys(mine.recs).length || mine.tags.length)) await Drive.saveJson(DATA, mine);
+      // the picture vectors are bigger and never change, so they have their own file
+      if (vecsDirty || waiting().length) {
+        const fv = await Drive.loadJson(VECS), add = []; const theirs = fv && fv.m === REF_MODEL && fv.v ? fv.v : {};
+        for (const id in theirs) if (!vecs.has(id) && typeof theirs[id] === 'string') { vecs.set(id, theirs[id]); add.push({id, m: REF_MODEL, v: theirs[id]}); }
+        if (add.length) await db.put('vecs', add);
+        if ([...vecs.keys()].some(id => !theirs[id])) await Drive.saveJson(VECS, {m: REF_MODEL, v: Object.fromEntries(vecs)});
+        vecsDirty = false;
+      }
+      syncErr = '';
+      if (!$('sheet').hidden) paintInfo(); else draw();
+    } catch (e) { syncErr = e.auth ? '' : e.message; paintInfo(); }
+    syncing = false; if (again) { again = false; syncSoon(); }
+  }
+
+  /* ---------- tags ---------- */
+  const squash = s => s.toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[^\p{L}\p{N}]+/gu, '');
+  const stem = s => { const x = squash(s), y = x.replace(/(ings?|ies|es|ed|s|y|e)$/, ''); return y.length > 2 ? y : x; };
+  const tagByName = s => liveTags().find(t => squash(t.name) === squash(s));
+  const similarTag = s => liveTags().find(t => stem(t.name) === stem(s));
+  /* Finds or makes a tag, then calls then(tag, isNew). Asks first when a very similar one exists. */
+  function wantTag(name, then) {
+    name = name.trim().replace(/\s+/g, ' ').slice(0, 40); if (!squash(name)) return;
+    const same = tagByName(name); if (same) return then(same, false);
+    const make = () => {
+      let id = squash(name); const old = tags.get(id);
+      if (old && old.del && squash(old.name) === squash(name)) { old.del = 0; saveTag(old); return then(old, true); }
+      if (old) id += Math.random().toString(36).slice(2, 6);
+      const t = {id, name, group: 'My tags', del: 0}; saveTag(t); then(t, true);
+    };
+    const near = similarTag(name);
+    if (near) ask(`Use "${near.name}" instead?`, `You already have a tag called "${near.name}". Using it keeps your library tidy.`, () => then(near, false), `Use ${near.name}`, make, `Make "${name}"`);
+    else make();
+  }
+  const starterOf = t => { const s = REF_TAGS.find(x => x.id === t.id); return s && s.name === t.name ? s : null; };
+  async function scorer(t) {
+    const s = starterOf(t); if (s) return {f: v => RefScore.starter(v, s), min: s.min};
+    if (!t.v) {
+      const out = await AI.text(refPhrases(t.name)); t.v = out.map(RefScore.enc); saveTag(t);
+    }
+    const tv = tagVecs(t); return {f: v => RefScore.custom(v, tv), min: RefScore.CUSTOM_MIN};
+  }
+  async function findMatches(t) {
+    sheet(`Find "${t.name}"`, '<p class="mut" id="fm-msg">Looking through your library...</p><p class="small mut">The first search on a device downloads about 50 MB, so Wi-Fi is best. It\'s quick after that.</p>');
+    const mine = sheetNo;
+    let sc; try { sc = await scorer(t); } catch (e) { if (sheetNo === mine) sheet(`Find "${t.name}"`, '<p class="mut">The search model couldn\'t load. Check your connection and try again. The tag is saved, so you can still add it by hand.</p>'); return; }
+    if (sheetNo !== mine) return;
+    const seen = files.filter(f => vecs.has(f.id)), left = files.length - seen.length;
+    const cand = seen.filter(f => !hasTag(f.id, t.id)).map(f => ({f, p: sc.f(RefScore.dec(vecs.get(f.id)))})).sort((a, b) => b.p - a.p);
+    const good = cand.filter(c => c.p >= sc.min), maybe = cand.filter(c => c.p < sc.min).slice(0, 24), on = new Set(good.map(c => c.f.id));
+    const card = c => `<button class="rf ${on.has(c.f.id) ? 'sel' : ''}" data-id="${esc(c.f.id)}" aria-pressed="${on.has(c.f.id)}"><img alt="${esc(c.f.name)}"><span class="pick"><svg><use href="#i-check"/></svg></span></button>`;
+    sheet(`Find "${t.name}"`, `<p>${good.length ? `${good.length} likely match${good.length === 1 ? '' : 'es'}. Untick any that are wrong.` : 'No likely matches. You can tick any that fit below.'}${left ? ` <span class="mut">${left} picture${left === 1 ? ' hasn\'t' : 's haven\'t'} been looked at yet.</span>` : ''}</p>
+      <div class="grid">${good.map(card).join('')}</div>${maybe.length ? `<h3 class="mt">Less likely</h3><div class="grid">${maybe.map(card).join('')}</div>` : ''}`, '<button class="btn pri" id="fm-go"></button>');
+    const lab = () => { $('fm-go').textContent = on.size ? `Tag ${on.size} picture${on.size === 1 ? '' : 's'}` : 'Tick pictures to tag'; $('fm-go').disabled = !on.size; }; lab();
+    fill($('sh-b'), [...good, ...maybe].map(c => c.f));
+    $('sh-b').querySelectorAll('.rf').forEach(b => b.onclick = () => { const id = b.dataset.id, s = !on.has(id); s ? on.add(id) : on.delete(id); b.classList.toggle('sel', s); b.setAttribute('aria-pressed', s); lab(); });
+    $('fm-go').onclick = () => { setTag([...on], t.id, true); toast(`Tagged ${on.size} with "${t.name}"`); closeSheet(); };
+  }
+
+  /* ---------- sheet ---------- */
+  let sheetNo = 0, onClose = null;
+  function sheet(title, body, foot) {
+    sheetNo++; onClose = null; $('sh-t').textContent = title; $('sh-b').innerHTML = body; $('sh-f').innerHTML = foot || ''; $('sh-f').hidden = !foot;
+    const was = $('sheet').hidden; $('sheet').hidden = false; $('sh-b').scrollTop = 0; document.body.style.overflow = 'hidden'; if (was) $('sh-x').focus();
+  }
+  function closeSheet() { if ($('sheet').hidden) return; sheetNo++; $('sheet').hidden = true; $('sh-b').innerHTML = ''; document.body.style.overflow = ''; const f = onClose; onClose = null; if (f) f(); draw(); }
+  $('sh-x').onclick = closeSheet;
+  document.addEventListener('keydown', e => { if (e.key === 'Escape' && !$('sheet').hidden && $('modal').hidden) closeSheet(); });
+
+  /* ---------- tag editor, for one picture or many ---------- */
+  function tagEditor(el, ids) {
+    let q = '';
+    const count = t => ids.filter(id => hasTag(id, t.id)).length;
+    const chip = t => { const n = count(t), all = n === ids.length; return `<button class="tc ${all ? 'in' : n ? 'some' : ''}" data-t="${esc(t.id)}" aria-pressed="${all ? 'true' : n ? 'mixed' : 'false'}">${esc(t.name)}${n && !all ? ` <small>${n}</small>` : ''}</button>`; };
+    el.innerHTML = `<div class="tcur"></div><form class="tadd"><input placeholder="Type a tag" aria-label="Type a tag" maxlength="40" autocomplete="off" autocapitalize="off"><button class="btn">Add</button></form><div class="tall"></div>`;
+    const input = el.querySelector('input');
+    const bind = () => el.querySelectorAll('.tc').forEach(b => b.onclick = () => { const t = tags.get(b.dataset.t); setTag(ids, t.id, count(t) !== ids.length); paint2(); });
+    function paint2() {
+      const L = liveTags(), cur = L.filter(count), hit = L.filter(t => squash(t.name).includes(squash(q)));
+      el.querySelector('.tcur').innerHTML = `<div class="tgroup"><b>Tags on ${ids.length === 1 ? 'this picture' : `these ${ids.length} pictures`}. Tap to ${ids.length === 1 ? 'remove' : 'change'}</b><div class="tchips">${cur.map(chip).join('') || '<span class="mut small">None yet</span>'}</div></div>`;
+      el.querySelector('.tall').innerHTML = REF_GROUPS.map(g => { const l = hit.filter(t => t.group === g && !(count(t) === ids.length)); return l.length ? `<div class="tgroup"><b>${g}</b><div class="tchips">${l.map(chip).join('')}</div></div>` : ''; }).join('') || (q ? `<p class="small mut mt">No tag called "${esc(q)}" yet. Tap Add to make it.</p>` : '');
+      bind();
+    }
+    input.oninput = () => { q = input.value; paint2(); };
+    el.querySelector('form').onsubmit = e => { e.preventDefault(); wantTag(input.value, (t, isNew) => {
+      setTag(ids, t.id, true); q = input.value = ''; paint2();
+      if (isNew) ask(`Look for more "${t.name}"?`, 'The app can search your whole library for pictures that fit this new tag. You confirm them before they\'re tagged.', () => findMatches(t), 'Search library', null, 'Not now');
+    }); };
+    paint2();
+  }
+
+  /* ---------- one picture ---------- */
+  const ago = ts => { if (!ts) return ''; const d = daysBetween(ymd(new Date(ts)), today()); return d <= 0 ? 'today' : d === 1 ? 'yesterday' : d < 30 ? `${d} days ago` : 'on ' + new Date(ts).toLocaleDateString(undefined, {month: 'short', day: 'numeric', year: 'numeric'}); };
+  function openRef(id) {
+    const list = filtered(), i = list.findIndex(f => f.id === id), f = files.find(x => x.id === id); if (!f) return;
+    // moving on uses the order you were looking at, even when the change takes this picture out of the filter
+    const next = i >= 0 ? list[i + 1] : null, prev = i > 0 ? list[i - 1] : null, r = rec(id), n = drawn(id);
+    sheet(f.name, `<div class="rfv"><div><div class="big1"><img alt="${esc(f.name)}"></div></div><div>
+      <p><b>${n ? `Drawn ${n}\u00d7` : 'Never drawn'}</b>${n ? `<span class="mut">, last ${ago(r.l)}</span>` : ''}</p>
+      <div class="row"><button class="btn" id="rv-fav" aria-pressed="${!!r.f}"></button><button class="btn" id="rv-draw">Draw this</button></div>
+      <div id="rv-tags"></div></div></div>`,
+      `<button class="btn" id="rv-prev" ${prev ? '' : 'disabled'}>Previous</button><button class="btn" id="rv-next" ${next ? '' : 'disabled'}>Next</button>${r.r ? '' : '<button class="btn pri" id="rv-ok">Tags look right</button>'}`);
+    paint($('sh-b').querySelector('.big1 img'), f, 1200, ok => { if (!ok) toast('This picture couldn\'t be loaded'); });
+    const fav = () => { const on = !!rec(id).f; $('rv-fav').textContent = on ? 'Remove favorite' : 'Add to favorites'; $('rv-fav').setAttribute('aria-pressed', on); }; fav();
+    $('rv-fav').onclick = () => { setFav(id, !rec(id).f); fav(); };
+    $('rv-draw').onclick = () => setup([id]);
+    tagEditor($('rv-tags'), [id]);
+    $('rv-prev').onclick = () => prev && openRef(prev.id); $('rv-next').onclick = () => next && openRef(next.id);
+    if ($('rv-ok')) $('rv-ok').onclick = () => { setReviewed([id]); next ? openRef(next.id) : (toast('Reviewed'), closeSheet()); };
+  }
+
+  /* ---------- drawing sessions ---------- */
+  const MODES = {gesture: {name: 'Gesture', secs: [30, 45, 60, 120], cnt: [5, 10, 20], how: 'Quick poses. Catch the movement and skip the details.'},
+    short: {name: 'Short', secs: [300, 600, 900], cnt: [1, 2, 3, 5], how: 'Get the big shapes and proportions right.'},
+    long: {name: 'Long', secs: [1800, 2700, 3600], cnt: [1, 2, 3], how: 'Take your time with light, shadow and detail.'}};
+  const long = s => s < 60 ? s + 's' : s / 60 + ' min';
+  function setup(ids, all) {
+    if (!ids.length) return toast('No pictures match these filters');
+    let takeAll = !!all;
+    const paint3 = () => {
+      const m = MODES[P.set.rmode] ? P.set.rmode : 'gesture', M = MODES[m], s = M.secs.includes(P.set.rsecs[m]) ? P.set.rsecs[m] : M.secs[0];
+      const c = M.cnt.includes(P.set.rcnt[m]) ? P.set.rcnt[m] : M.cnt[0], n = takeAll ? ids.length : Math.min(c, ids.length);
+      const opts = M.cnt.filter(x => x < ids.length), full = all || ids.length <= M.cnt[M.cnt.length - 1];
+      const isAll = takeAll || n === ids.length;
+      sheet('Draw from references', `<div class="narrow"><p class="mut">${ids.length} picture${ids.length === 1 ? '' : 's'} to draw from, in random order. ${M.how}</p>
+        <div class="fld">Session<div class="seg" id="su-m">${Object.keys(MODES).map(k => `<button data-v="${k}">${MODES[k].name}</button>`).join('')}</div></div>
+        <div class="fld">Time per picture<div class="seg" id="su-s">${M.secs.map(x => `<button data-v="${x}">${long(x)}</button>`).join('')}</div></div>
+        ${ids.length > 1 ? `<div class="fld">Pictures<div class="seg" id="su-c">${opts.map(x => `<button data-v="${x}">${x}</button>`).join('')}${full ? `<button data-v="all">All ${ids.length}</button>` : ''}</div></div>` : ''}
+        <p class="mt">About ${Math.max(1, Math.round(n * s / 60))} minute${Math.round(n * s / 60) > 1 ? 's' : ''} in total.</p>
+        <p class="small mut">A picture counts as drawn when its time is up or you tap Done. Skipped ones don't count.</p></div>`, '<button class="btn pri" id="su-go">Start drawing</button>');
+      seg('su-m', m, v => { P.set.rmode = v; save(true); paint3(); });
+      seg('su-s', s, v => { P.set.rsecs[m] = +v; save(true); paint3(); });
+      if (ids.length > 1) seg('su-c', isAll && full ? 'all' : n, v => { takeAll = v === 'all'; if (!takeAll) { P.set.rcnt[m] = +v; save(true); } paint3(); });
+      $('su-go').onclick = () => begin(ids, n, m, s);
+    };
+    paint3();
+  }
+  function shuffle(a) { a = [...a]; for (let i = a.length - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); [a[i], a[j]] = [a[j], a[i]]; } return a; }
+  function begin(ids, n, mode, secs) {
+    const byId = new Map(files.map(f => [f.id, f])), pick = shuffle(ids).slice(0, n).map(id => byId.get(id)).filter(Boolean);
+    selecting = false; sel.clear(); closeSheet();
+    const items = pick.map((f, i) => ({secs, hold: secs >= 300, onDone: () => markDrawn(f.id), mount: (el, go) => {
+      el.innerHTML = '<p class="load">Loading picture...</p>'; const img = new Image(); img.alt = 'Reference: ' + f.name;
+      paint(img, f, 1600, ok => { if (!el.contains(el.querySelector('.load')) || !ST || ST.items[ST.i].ref !== f.id) return; if (!ok) { el.innerHTML = '<p class="load">This picture couldn\'t be loaded. Tap Skip.</p>'; return; } el.innerHTML = ''; el.appendChild(img); go(); });
+      const nx = pick[i + 1]; if (nx && nx.link) { const p = new Image(); p.referrerPolicy = 'no-referrer'; p.src = sized(nx, 1600); }
+    }, ref: f.id}));
+    runStage({items, countDone: true, back: 'refs', done: (k, t) => {
+      if (k < 1) return toast('Nothing counted this time');
+      if (mode === 'gesture') P.gestures += k;
+      logSession({kind: 'ref', title: `${MODES[mode].name} references: ${k} picture${k === 1 ? '' : 's'}`, min: t / 60});
+      toast(`${k} picture${k === 1 ? '' : 's'} drawn. ${streak()} day streak!`);
+    }});
+  }
+
+  /* ---------- the page ---------- */
+  const inc = new Set(), exc = new Set(), sel = new Set();
+  let q = '', only = 'all', shown = 60, selecting = false, editing = false;
+  const MONTH = 30 * 864e5;
+  const SHOW = [['all', 'All', () => true], ['new', 'Needs review', id => !rec(id).r], ['fav', 'Favorites', id => !!rec(id).f], ['never', 'Never drawn', id => !drawn(id)], ['once', 'Drawn once', id => drawn(id) === 1],
+    ['many', 'Drawn several times', id => drawn(id) > 1], ['old', 'Not drawn in 30 days', id => rec(id).l < Date.now() - MONTH]];
+  function filtered() {
+    const test = (SHOW.find(s => s[0] === only) || SHOW[0])[2], words = q.toLowerCase().split(/\s+/).filter(Boolean);
+    return files.filter(f => {
+      const g = rec(f.id).g; for (const t of inc) if (!g.includes(t)) return false; for (const t of exc) if (g.includes(t)) return false;
+      if (!test(f.id)) return false; if (!words.length) return true;
+      const hay = f.name.toLowerCase() + ' ' + g.map(t => tags.get(t)).filter(t => t && !t.del).map(t => t.name.toLowerCase()).join(' ');
+      return words.every(w => hay.includes(w));
+    });
+  }
+  function fill(root, list) {
+    const by = new Map(list.map(f => [f.id, f]));
+    const go = el => { const f = by.get(el.dataset.id); if (f) paint(el.querySelector('img'), f, 400); };
+    const els = root.querySelectorAll('.rf[data-id]');
+    if (!('IntersectionObserver' in window)) return els.forEach(go);
+    const io = new IntersectionObserver(es => es.forEach(e => { if (e.isIntersecting) { io.unobserve(e.target); go(e.target); } }), {rootMargin: '300px'});
+    els.forEach(e => io.observe(e));
+  }
+  let msg = '';
+  function status(m) { msg = m; paintStatus(); }
+  function paintStatus() {
+    const btn = $('rf-statbtn'), n = working || !listed ? 0 : waiting().length; btn.hidden = true;
+    let t = msg;
+    if (!t && loadErr) { t = loadErr; btn.hidden = false; btn.textContent = 'Try again'; btn.onclick = () => refresh().then(() => analyze()); }
+    else if (!t && prog) t = `Suggesting tags: ${prog.i} of ${prog.n}.${prog.i ? '' : ' The first time downloads the model, about 30 MB.'} You can keep using the app.`;
+    else if (!t && (aiErr || n)) { t = (aiErr || 'Some pictures have no suggested tags yet.') + (n ? ` ${n} left.` : ''); btn.hidden = false; btn.textContent = 'Suggest tags'; btn.onclick = () => analyze(true); }
+    $('rf-stat').hidden = !t; $('rf-stattxt').textContent = t; $('rf-ring').hidden = !prog || !!msg;
+    if (prog) $('rf-bar').style.width = prog.i / prog.n * 100 + '%';
+  }
+  function paintInfo() {
+    const n = files.length, nr = files.filter(f => !rec(f.id).r).length;
+    const s = !Drive.clientId() ? ' Tags and counts are on this device only. Set up Google Drive in Settings to sync them.' : syncErr ? ' Sync problem: ' + syncErr : !Drive.token() ? ' Tap Connect in Settings to sync tags and counts.' : ' Synced with your Drive.';
+    $('rf-info').textContent = `${n} picture${n === 1 ? '' : 's'}${nr ? `, ${nr} to review` : ''}.${s}`;
+  }
+  function draw() {
+    if (view !== 'refs') return;
+    const setupOn = !configured() || editing;
+    $('rf-setup').hidden = !setupOn; $('rf-main').hidden = $('rf-btns').hidden = setupOn; $('rf-cancel').hidden = !editing;
+    $('rf-selbar').hidden = !selecting || setupOn; if (setupOn) return;
+    paintInfo(); paintStatus();
+    for (const s of [inc, exc]) for (const id of s) if (!tags.get(id) || tags.get(id).del) s.delete(id);
+    seg2();
+    const count = new Map(); files.forEach(f => rec(f.id).g.forEach(t => count.set(t, (count.get(t) || 0) + 1)));
+    $('rf-chips').innerHTML = REF_GROUPS.map(g => { const l = liveTags().filter(t => t.group === g && (count.get(t.id) || inc.has(t.id) || exc.has(t.id))); return l.length ? `<div class="tgroup"><b>${g}</b><div class="tchips">${l.map(t => `<button class="tc ${inc.has(t.id) ? 'in' : exc.has(t.id) ? 'out' : ''}" data-t="${esc(t.id)}" aria-label="${esc(t.name)}${inc.has(t.id) ? ', included' : exc.has(t.id) ? ', left out' : ''}">${esc(t.name)} <small>${count.get(t.id) || 0}</small></button>`).join('')}</div></div>` : ''; }).join('') || '<p class="mut small mt">Tags show up here once your pictures have some.</p>';
+    $('rf-chips').querySelectorAll('.tc').forEach(b => b.onclick = () => { const t = b.dataset.t; if (inc.has(t)) { inc.delete(t); exc.add(t); } else if (exc.has(t)) exc.delete(t); else inc.add(t); shown = 60; draw(); });
+    $('rf-fcount').hidden = !(inc.size + exc.size); $('rf-fcount').textContent = [...[...inc].map(t => tags.get(t).name), ...[...exc].map(t => 'not ' + tags.get(t).name)].join(', ');
+    const list = filtered(), word = q.trim();
+    $('rf-find').hidden = !(word && files.length && !tagByName(word)); $('rf-find').textContent = `Find "${word}" in the pictures and tag it`;
+    $('rf-clear').hidden = !(inc.size + exc.size || q || only !== 'all');
+    $('rf-n').textContent = `${list.length} match${list.length === 1 ? '' : 'es'}`; $('rf-draw').disabled = !list.length;
+    $('rf-select').textContent = selecting ? 'Cancel' : 'Select';
+    for (const id of sel) if (!files.some(f => f.id === id)) sel.delete(id);
+    $('rf-seln').textContent = `${sel.size} selected`; ['rf-seltag', 'rf-selok', 'rf-seldraw'].forEach(x => $(x).disabled = !sel.size);
+    $('rf-selall').textContent = list.length && list.every(f => sel.has(f.id)) ? 'Select none' : 'Select all';
+    const page = list.slice(0, shown), g = $('rf-grid'), key = page.map(f => f.id).join() + selecting;
+    $('rf-more').hidden = list.length <= shown;
+    if (!list.length) { g.dataset.key = ''; g.innerHTML = files.length ? '<div class="empty">No pictures match. Clear a filter to see more.</div>' : listed ? '<div class="empty">Your folder is empty. Upload some pictures to it in Google Drive, then tap Check for new.</div>' : ''; return; }
+    if (g.dataset.key !== key || !g._k || g._k !== key) {
+      g._k = g.dataset.key = key;
+      g.innerHTML = page.map(f => `<div class="rf" data-id="${esc(f.id)}"><button class="pic"><img alt="${esc(f.name)}"></button><span class="new">Review</span>${selecting ? '<span class="pick"><svg><use href="#i-check"/></svg></span>' : '<button class="heart"><svg><use href="#i-heart"/></svg></button>'}<span class="cap"></span></div>`).join('');
+      fill(g, page);
+      g.querySelectorAll('.rf').forEach(el => { const id = el.dataset.id;
+        el.querySelector('.pic').onclick = () => { if (!selecting) return openRef(id); sel.has(id) ? sel.delete(id) : sel.add(id); draw(); };
+        const h = el.querySelector('.heart'); if (h) h.onclick = () => { setFav(id, !rec(id).f); draw(); };
+      });
+    }
+    // the pictures stay in place; only their labels change
+    g.querySelectorAll('.rf').forEach(el => { const id = el.dataset.id, r = rec(id), n = drawn(id), h = el.querySelector('.heart');
+      el.classList.toggle('sel', sel.has(id)); el.querySelector('.new').hidden = !!r.r; el.querySelector('.cap').textContent = n ? `Drawn ${n}\u00d7` : 'Never drawn';
+      if (selecting) el.querySelector('.pic').setAttribute('aria-pressed', sel.has(id));
+      if (h) { h.setAttribute('aria-pressed', !!r.f); h.setAttribute('aria-label', r.f ? 'Remove from favorites' : 'Add to favorites'); } });
+  }
+  function seg2() {
+    const x = $('rf-show').scrollLeft;
+    $('rf-show').innerHTML = SHOW.map(([v, l]) => `<button data-v="${v}">${l}</button>`).join('');
+    seg('rf-show', only, v => { only = v; shown = 60; draw(); });
+    $('rf-show').scrollLeft = x;
+  }
+  function manage() {
+    const L = liveTags(), n = t => files.filter(f => hasTag(f.id, t.id)).length;
+    sheet('Tags', `<div class="narrow"><p class="mut">Rename or delete any tag. "Find" searches your library for pictures that fit it.</p><form class="tadd"><input placeholder="New tag, like hats" aria-label="New tag" maxlength="40" autocomplete="off"><button class="btn pri">Add tag</button></form>
+      ${REF_GROUPS.map(g => { const l = L.filter(t => t.group === g); return l.length ? `<div class="tgroup mt"><b>${g}</b>${l.map(t => `<div class="trow" data-t="${esc(t.id)}"><input value="${esc(t.name)}" aria-label="Tag name" maxlength="40"><span class="mut small">${n(t)}</span><button class="btn" data-a="find">Find</button><button class="btn" data-a="del">Delete</button></div>`).join('')}</div>` : ''; }).join('')}</div>`);
+    $('sh-b').querySelector('form').onsubmit = e => { e.preventDefault(); wantTag(e.target.querySelector('input').value, t => files.length ? findMatches(t) : manage()); };
+    $('sh-b').querySelectorAll('.trow').forEach(row => {
+      const t = tags.get(row.dataset.t), i = row.querySelector('input');
+      i.onchange = () => {
+        const v = i.value.trim().replace(/\s+/g, ' '), other = tagByName(v);
+        if (!squash(v) || (other && other !== t)) { i.value = t.name; return toast(other ? `You already have "${other.name}"` : 'A tag needs a name'); }
+        if (v === t.name) return; t.name = v; delete t.v; saveTag(t); toast('Renamed');
+      };
+      row.querySelector('[data-a=find]').onclick = () => findMatches(t);
+      row.querySelector('[data-a=del]').onclick = () => ask(`Delete "${t.name}"?`, `It is removed from ${n(t)} picture${n(t) === 1 ? '' : 's'}. The pictures stay.`, () => { t.del = 1; saveTag(t); const s = $('sh-b').scrollTop; manage(); $('sh-b').scrollTop = s; }, 'Delete');
+    });
+  }
+
+  $('rf-save').onclick = async () => {
+    const folder = parseFolder($('rf-folder').value), key = $('rf-key').value.trim();
+    if (!folder) return toast('Paste the link to your References folder'); if (!key) return toast('Paste your Google API key');
+    const b = $('rf-save'); b.disabled = true; b.textContent = 'Checking...';
+    try {
+      const list = await listFolder(folder, key); await init();
+      set(K.folder, folder); set(K.key, key); files = list; listed = true; loadErr = ''; editing = false; linkReadable = true; db.put('kv', {id: 'files', folder, v: list}).catch(() => {});
+      toast(`Connected. ${list.length} picture${list.length === 1 ? '' : 's'} found`); draw(); sync().then(() => analyze());
+    } catch (e) { toast(e.message); }
+    b.disabled = false; b.textContent = 'Connect folder';
+  };
+  $('rf-cancel').onclick = () => { editing = false; draw(); };
+  $('rf-change').onclick = () => { editing = true; $('rf-folder').value = get(K.folder); $('rf-key').value = get(K.key); draw(); window.scrollTo(0, 0); };
+  $('rf-refresh').onclick = () => refresh(true).then(() => analyze());
+  $('rf-tags').onclick = manage;
+  $('rf-select').onclick = () => { selecting = !selecting; sel.clear(); draw(); };
+  $('rf-selall').onclick = () => { const l = filtered(), all = l.every(f => sel.has(f.id)); l.forEach(f => all ? sel.delete(f.id) : sel.add(f.id)); draw(); };
+  $('rf-seltag').onclick = () => { const ids = [...sel]; sheet(`Tags for ${ids.length} picture${ids.length === 1 ? '' : 's'}`, '<div id="bt" class="narrow"></div>'); tagEditor($('bt'), ids); };
+  $('rf-selok').onclick = () => { setReviewed([...sel]); toast(`${sel.size} marked as reviewed`); selecting = false; sel.clear(); draw(); };
+  $('rf-seldraw').onclick = () => setup([...sel], true);
+  $('rf-q').oninput = () => { q = $('rf-q').value; shown = 60; draw(); };
+  $('rf-find').onclick = () => wantTag(q, t => { q = $('rf-q').value = ''; findMatches(t); });
+  $('rf-clear').onclick = () => { inc.clear(); exc.clear(); only = 'all'; q = $('rf-q').value = ''; shown = 60; draw(); };
+  $('rf-draw').onclick = () => setup(filtered().map(f => f.id));
+  $('rf-more').onclick = () => { shown += 60; draw(); };
+
+  async function start() { // on app open: look for new pictures, take in changes from other devices, then tag
+    await init(); draw(); if (!configured()) return;
+    await refresh(); await sync(); analyze();
+  }
+  const render = () => init().then(draw);
+  return {start, render, sync, _t: {mergeRec, parseFolder, stem}};
+})();

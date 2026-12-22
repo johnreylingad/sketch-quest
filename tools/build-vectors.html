@@ -1,0 +1,25 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><title>Build ref-vectors.js</title></head>
+<body>
+<h1>Build ref-vectors.js</h1>
+<p>Run this after changing a phrase in ref-tags.js. Serve the repo locally, open this page, press Build, and save the result as ref-vectors.js.</p>
+<button id="go">Build</button> <span id="msg"></span><br>
+<textarea id="out" rows="12" cols="100" readonly aria-label="Result"></textarea>
+<script>const REF_VECS = {phrases: {}};</script>
+<script src="../ref-tags.js"></script>
+<script>
+document.getElementById('go').onclick = () => {
+  const msg = document.getElementById('msg'); msg.textContent = 'Working...';
+  const phrases = [...new Set([...REF_GENERIC, ...REF_TAGS.flatMap(t => [...t.pos, ...t.neg])])];
+  const w = new Worker('../ref-worker.js', {type: 'module'});
+  w.onerror = () => { msg.textContent = 'The model could not load.'; };
+  w.onmessage = e => {
+    if (e.data.err) { msg.textContent = e.data.err; return; }
+    const body = phrases.map((p, i) => JSON.stringify(p) + ': "' + RefScore.enc(e.data.r[i]) + '"').join(',\n');
+    document.getElementById('out').value = `/* Made by tools/build-vectors.html from the phrases in ref-tags.js. Don't edit by hand. */\nconst REF_VECS = {model: ${JSON.stringify(REF_MODEL)}, phrases: {\n${body}\n}};\n`;
+    msg.textContent = 'Done: ' + phrases.length + ' phrases';
+  };
+  w.postMessage({id: 1, job: 'text', args: {model: REF_MODEL, phrases}});
+};
+</script>
+</body></html>
