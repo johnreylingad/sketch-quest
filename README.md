@@ -57,6 +57,10 @@ The app can't upload into a folder you made by hand, because it only has access 
 
 Each folder shows up as a group at the top of the library, both for uploads and for folders inside your shared Drive folder. Open one to see, filter or draw only its pictures. Folders inside folders work too. Zip files aren't read, so extract them first.
 
+Open a folder and tap **Rename** to change its name. For folders you added in the app, the folder in Google Drive and your other devices follow. The app can only read your shared folder, so a new name for a folder there shows in the app on all your devices while Google Drive keeps the old one.
+
+Pictures you already have are skipped when you add images, even under another name, in another folder, or resized. If a skipped picture only looks the same, the app shows it next to yours and you can add it anyway. **Find duplicates**, at the bottom of References, looks for copies already in the library. You choose which copy to keep, and it gets the tags, favorite and drawn counts of the others. Copies added in the app are deleted (Google Drive keeps them in its trash for 30 days). Copies in the shared folder are only hidden in the app.
+
 ## Reference photos setup
 
 This is optional. It connects a shared Drive folder, which is handy when you already have many pictures there. It takes about 5 minutes. Use the same Google Cloud project as above. If you skipped that part, do its steps 1 to 3 first.
