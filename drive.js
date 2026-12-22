@@ -6,13 +6,14 @@ const Drive = (() => {
   const K = {cid: 'sq.drive.cid', tok: 'sq.drive.tok', folder: 'sq.drive.folder', sketches: 'sq.drive.sketches', refs: 'sq.drive.refs', email: 'sq.drive.on'};
   let client = null, gisLoading = null, pending = null;
 
-  const get = k => { try { return localStorage.getItem(k); } catch (e) { return null; } };
-  const set = (k, v) => { try { v == null ? localStorage.removeItem(k) : localStorage.setItem(k, v); } catch (e) {} };
+  const get = k => { try { return TEST.ls.getItem(k); } catch (e) { return null; } };
+  const set = (k, v) => { try { v == null ? TEST.ls.removeItem(k) : TEST.ls.setItem(k, v); } catch (e) {} };
 
   const clientId = () => get(K.cid) || '';
   const setClientId = id => { set(K.cid, id || null); client = null; set(K.tok, null); set(K.folder, null); set(K.sketches, null); set(K.refs, null); };
   const wasConnected = () => get(K.email) === '1';
   function token() {
+    if (TEST.on) return null; // test mode never reads from or writes to your Drive
     try { const t = JSON.parse(get(K.tok) || 'null'); if (t && t.exp > Date.now() + 60000) return t.v; } catch (e) {}
     return null;
   }
@@ -30,6 +31,7 @@ const Drive = (() => {
 
   /* Must be called from a tap or click, because it may open a Google popup. */
   async function connect() {
+    if (TEST.on) throw new Error('Google Drive is paused in test mode.');
     if (!clientId()) throw new Error('Add your Google client ID first.');
     await loadGis();
     if (!client) {

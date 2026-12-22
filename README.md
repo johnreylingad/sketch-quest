@@ -15,6 +15,8 @@ Plain HTML and JavaScript with no build step. Progress is saved in the browser, 
 - **What should I draw?:** about 210 random prompts for objects, scenes and buildings, rated from 1 to 5 stars, each with a twist ("from below", "in 2-point perspective", "with cast shadows"). "For my week" picks a difficulty that matches your grade.
 - **Tools:** a gesture timer with built-in mannequin poses or your own reference photos, warm-up drills, and a free practice timer.
 - **References:** your own reference photos, uploaded in the app or read from a shared Google Drive folder. The app suggests tags for each picture, you fix them, and then you filter by tag and start a gesture (30s to 2 min), short (5 to 15 min) or long (30 min or more) session in random order. Each picture keeps count of how many times you've drawn it.
+- **Presets:** on References, tap a preset to start a whole session with the pictures showing, like ten 30 second poses or a half-hour class that goes from 30 seconds up to 10 minutes. Make your own with **New preset**, with or without fixed filters. Your presets sync between devices.
+- **Test mode:** turn it on in Settings to try any feature without it counting. Nothing you do is saved, and Google Drive is paused. **Leave** in the yellow bar brings everything back as it was.
 - **Gallery:** your scans and uploaded drawings, with side by side comparison (Day 1 vs today). Drawings scanned on one device show up on your others through Google Drive.
 - **Uploading images:** on References and Gallery, tap **Upload images** or drag files or a whole folder onto the page. In the Gallery, each drawing is dated by its file.
 - **Scanner:** take a photo of your page. The app finds the paper, lets you drag the corners, straightens it, and cleans the lighting. It works best with the paper on a darker table.
@@ -83,6 +85,7 @@ Notes:
 - Anyone who has the shared folder's link can see the pictures in it, so don't put personal photos there. The link and key are saved only in your browser. They are not in this repository, in your progress code or in the synced files.
 - Tags are suggested on your device. No picture is sent to an AI service. The first time, the app downloads a picture model (about 30 MB), and the first search for a new tag downloads its text half (about 45 MB more). Both come from Hugging Face and jsDelivr and stay in the browser's cache.
 - Suggestions are a starting point. Subjects like animals, food, vehicles and rooms are fairly reliable. Poses, clothing and light need more fixing.
-- Tags, favorites and drawn counts sync through a file in your `Sketch Quest` folder while you're connected to Google Drive in Settings.
+- **Reset drawn counts**, at the bottom of References and in Settings, sets every picture back to "Never drawn" on all your synced devices. Pictures, tags, favorites and presets stay, and so do your streak and stats.
+- Tags, favorites, presets and drawn counts sync through a file in your `Sketch Quest` folder while you're connected to Google Drive in Settings.
 
 The picture model is Apple's MobileCLIP-S0, converted by Xenova: https://huggingface.co/Xenova/mobileclip_s0. The tag phrases are in `ref-tags.js`, and `tools/build-vectors.html` rebuilds `ref-vectors.js` after you change them.

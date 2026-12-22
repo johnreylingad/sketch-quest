@@ -31,12 +31,12 @@ function norm(p) {
   if (!Array.isArray(p.log)) p.log = []; if (!Array.isArray(p.frozen)) p.frozen = [];
   return p;
 }
-const DEVICE = (() => { try { let d = localStorage.getItem('sketchquest.device'); if (!d) localStorage.setItem('sketchquest.device', d = 'd' + Math.random().toString(36).slice(2, 10)); return d; } catch (e) { return 'd0'; } })();
+const DEVICE = (() => { try { let d = TEST.ls.getItem('sketchquest.device'); if (!d) TEST.ls.setItem('sketchquest.device', d = 'd' + Math.random().toString(36).slice(2, 10)); return d; } catch (e) { return 'd0'; } })();
 let checked = !Drive.token(); // false until this visit has looked at the progress in Drive
-let P = (() => { try { return norm(JSON.parse(localStorage.getItem(KEY) || 'null')); } catch (e) { return fresh(); } })();
+let P = (() => { try { return norm(JSON.parse(TEST.ls.getItem(KEY) || 'null')); } catch (e) { return fresh(); } })();
 function save(quiet) {
   P.t = Date.now();
-  try { localStorage.setItem(KEY, JSON.stringify(P)); } catch (e) {}
+  try { TEST.ls.setItem(KEY, JSON.stringify(P)); } catch (e) {}
   if (!quiet) cloudSoon();
 }
 
@@ -161,13 +161,14 @@ const DB = (() => {
     r.onsuccess = () => res(r.result); r.onerror = () => rej(r.error);
   }));
   const tx = async (mode, fn) => { const db = await open(); return new Promise((res, rej) => { const t = db.transaction('scans', mode); const s = t.objectStore('scans'); const out = fn(s); t.oncomplete = () => res(out && out.result !== undefined ? out.result : out); t.onerror = () => rej(t.error); }); };
-  return {
+  const L = TEST.layer({
     put: v => tx('readwrite', s => s.put(v)),
     get: id => tx('readonly', s => s.get(id)),
     del: id => tx('readwrite', s => s.delete(id)),
     clear: () => tx('readwrite', s => s.clear()),
-    all: () => tx('readonly', s => s.getAll()).then(a => (a || []).sort((x, y) => y.ts - x.ts))
-  };
+    all: () => tx('readonly', s => s.getAll())
+  });
+  return {...L, all: () => L.all().then(a => (a || []).sort((x, y) => y.ts - x.ts))};
 })();
 let scanCount = 0;
 async function refreshScanCount() { try { scanCount = (await DB.all()).length; } catch (e) {} }
@@ -586,10 +587,10 @@ async function uploadScan(rec, interactive) {
 
 /* Drawings deleted here stay on Drive. Remember them, so they don't come back on the next check. {scan id: Drive id} */
 const HKEY = 'sketchquest.hidden';
-const hidden = () => { try { return JSON.parse(localStorage.getItem(HKEY)) || {}; } catch (e) { return {}; } };
+const hidden = () => { try { return JSON.parse(TEST.ls.getItem(HKEY)) || {}; } catch (e) { return {}; } };
 function hideScans(recs) {
   const h = hidden(); recs.forEach(r => { h[r.id] = r.driveId || ''; });
-  try { localStorage.setItem(HKEY, JSON.stringify(h)); } catch (e) {}
+  try { TEST.ls.setItem(HKEY, JSON.stringify(h)); } catch (e) {}
 }
 async function makeThumb(blob) {
   const u = URL.createObjectURL(blob), img = new Image();
@@ -705,7 +706,7 @@ async function renderGallery() {
 }
 $('ga-compare').onclick = () => { cmpMode = !cmpMode; cmpSel = []; renderGallery(); };
 $('ga-drive').onclick = checkDrive;
-$('ga-back').onclick = () => { try { localStorage.removeItem(HKEY); } catch (e) {} renderGallery(); checkDrive(); };
+$('ga-back').onclick = () => { try { TEST.ls.removeItem(HKEY); } catch (e) {} renderGallery(); checkDrive(); };
 $('ga-scan').onclick = () => pickScan({kind: 'free', title: ''});
 let vwRec = null, vwUrl = null;
 async function openViewer(id) {
@@ -798,6 +799,8 @@ function renderSettings() {
   $('se-sound').checked = !!P.set.sound;
   seg('se-warm', P.set.warm, v => { P.set.warm = +v; save(true); });
   $('se-exp').value = progCode();
+  $('se-test').textContent = TEST.on ? 'Leave test mode' : 'Turn on test mode';
+  $('dr-paused').hidden = !TEST.on;
 }
 $('dr-savecid').onclick = () => {
   const v = $('dr-cid').value.trim();
@@ -837,6 +840,7 @@ $('se-impgo').onclick = () => {
   ask('Load this progress?', 'It replaces the streaks, sessions and badges on this device. If Google Drive is connected, it is then combined with what is saved there.', () => { const old = P.reset; P = norm(d); P.reset = Math.max(P.reset, old); save(); $('se-imp').value = ''; renderSettings(); toast('Progress loaded'); });
 };
 $('se-reset').onclick = () => ask('Reset all progress?', 'This clears streaks, sessions, milestones and badges, here and on your other devices that sync through Google Drive. Copy your progress code first if you might want it back.', () => { const s = P.set; P = fresh(); P.set = s; P.reset = Date.now(); save(); renderSettings(); toast('Progress reset'); }, 'Reset');
+$('se-refreset').onclick = () => Refs.resetCounts();
 $('se-wipe').onclick = () => ask('Delete all scans on this device?', 'Copies already on Google Drive stay there.', async () => { hideScans(await DB.all()); await DB.clear(); scanCount = 0; toast('Scans deleted'); }, 'Delete');
 
 /* ---------- progress sync through Google Drive ---------- */
@@ -897,7 +901,7 @@ async function cloudPull(verbose) {
     let changed = false;
     if (far) {
       const m = mergeProgress(P, far); changed = progKey(m) !== progKey(P);
-      if (changed) { P = m; P.best = Math.max(P.best, streak()); try { localStorage.setItem(KEY, JSON.stringify(P)); } catch (e) {} }
+      if (changed) { P = m; P.best = Math.max(P.best, streak()); try { TEST.ls.setItem(KEY, JSON.stringify(P)); } catch (e) {} }
     }
     const first = !checked; checked = true;
     if (first || changed) { applyFreezes(); redraw(); }
@@ -910,6 +914,11 @@ async function cloudPull(verbose) {
 // repaints the page you're on without moving it
 function redraw() { ({home: renderHome, journey: renderJourney, badges: renderBadges, stats: renderStats}[view] || (() => {}))(); }
 document.addEventListener('visibilitychange', () => { if (!document.hidden) { if (Drive.token()) { cloudPull(false); pullScans(); Refs.sync(); } if (view === 'home') renderHome(); } });
+
+/* ---------- test mode ---------- */
+function testMode(on) { if (!TEST.set(on)) toast('This browser is blocking storage, so test mode can\'t start'); }
+$('se-test').onclick = $('tb-off').onclick = () => testMode(!TEST.on);
+if (TEST.on) { document.body.classList.add('test'); $('testbar').hidden = false; }
 
 /* ---------- start ---------- */
 document.querySelectorAll('.nav a').forEach(a => a.addEventListener('click', e => { e.preventDefault(); show(a.dataset.v); }));

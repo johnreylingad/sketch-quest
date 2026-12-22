@@ -33,6 +33,8 @@
  <symbol id="i-badge" viewBox="0 0 24 24"><circle cx="12" cy="9" r="6" fill="none" stroke="currentColor" stroke-width="2"/><path fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round" d="M8.5 14L7 22l5-3 5 3-1.5-8"/></symbol>
 </svg>
 
+<div class="testbar" id="testbar" hidden><span><b>Test mode.</b> Nothing is saved</span><button class="btn" id="tb-off">Leave</button></div>
+
 <nav class="nav" aria-label="Main">
  <a href="#home" data-v="home" class="brand"><svg><use href="#i-pencil"/></svg>Sketch Quest</a>
  <a href="#journey" data-v="journey">Journey</a>
@@ -205,10 +207,12 @@
    <details id="rf-filters"><summary>Filter by tags <span id="rf-fcount" class="tag" hidden></span></summary>
     <p class="small mut">Tap once to include a tag, again to leave it out, and a third time to clear it.</p>
     <div id="rf-chips"></div></details>
+   <div class="phead"><h3>Presets</h3><span class="mut small">Tap one to start drawing</span><button class="link" id="rf-newpre">New preset</button></div>
+   <div id="rf-presets" class="presets" role="group" aria-label="Presets"></div>
    <div class="drawbar"><span id="rf-n"></span><button class="link" id="rf-clear" hidden>Clear filters</button><button class="btn pri" id="rf-draw"><svg><use href="#i-pencil"/></svg>Draw these</button></div>
    <div class="grid" id="rf-grid"></div>
    <div class="row"><button class="btn" id="rf-more" hidden>Show more</button></div>
-   <button class="link" id="rf-change">Change folder or key</button>
+   <div class="links"><button class="link" id="rf-change">Change folder or key</button><button class="link" id="rf-reset" hidden>Reset drawn counts</button></div>
   </div>
  </div></div>
  <div class="selbar" id="rf-selbar" hidden>
@@ -267,6 +271,7 @@
   <div class="card mt">
    <h3><svg class="ic"><use href="#i-cloud"/></svg> Google Drive</h3>
    <p class="mut">Scans are saved to a "Sketch Quest" folder in your Drive. Your progress is backed up there too, so your phone and PC stay in step. The app can only see files it made itself.</p>
+   <p class="drs" id="dr-paused" hidden>Paused while test mode is on.</p>
    <div id="dr-nocid">
     <label class="fld">Google client ID
      <input id="dr-cid" placeholder="1234-abc.apps.googleusercontent.com" autocomplete="off"></label>
@@ -310,10 +315,16 @@
    <button class="btn" id="se-impgo">Load code</button>
   </div>
 
+  <div class="card mt">
+   <h3>Test mode</h3>
+   <p class="mut">Try out any feature without it counting. Sessions, drawn counts, streaks, badges, uploads and deletions made in test mode are all undone when you leave it, and Google Drive is paused. It only applies to this tab.</p>
+   <div class="row"><button class="btn" id="se-test"></button></div>
+  </div>
+
   <div class="card mt danger">
    <h3>Reset</h3>
    <p class="mut">Clears streaks, sessions and badges on this device. Scans are kept unless you also clear them.</p>
-   <div class="row"><button class="btn" id="se-reset">Reset progress</button><button class="btn" id="se-wipe">Delete all scans on this device</button></div>
+   <div class="row"><button class="btn" id="se-reset">Reset progress</button><button class="btn" id="se-refreset">Reset reference counts</button><button class="btn" id="se-wipe">Delete all scans on this device</button></div>
   </div>
  </div></div>
 </section>
@@ -370,6 +381,7 @@
 </div></div>
 <div class="toast" id="toast" role="status" aria-live="polite"></div>
 
+<script src="test-mode.js"></script>
 <script src="curriculum.js"></script>
 <script src="prompts.js"></script>
 <script src="poses.js"></script>
