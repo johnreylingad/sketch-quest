@@ -15,7 +15,7 @@ Plain HTML and JavaScript with no build step. Progress is saved in the browser, 
 - **What should I draw?:** about 210 random prompts for objects, scenes and buildings, rated from 1 to 5 stars, each with a twist ("from below", "in 2-point perspective", "with cast shadows"). "For my week" picks a difficulty that matches your grade.
 - **Tools:** a gesture timer with built-in mannequin poses or your own reference photos, warm-up drills, and a free practice timer.
 - **References:** your own reference photos from a Google Drive folder. The app suggests tags for each picture, you fix them, and then you filter by tag and start a gesture (30s to 2 min), short (5 to 15 min) or long (30 min or more) session in random order. Each picture keeps count of how many times you've drawn it.
-- **Gallery:** your scans, with side by side comparison (Day 1 vs today).
+- **Gallery:** your scans, with side by side comparison (Day 1 vs today). Drawings scanned on one device show up on your others through Google Drive.
 - **Scanner:** take a photo of your page. The app finds the paper, lets you drag the corners, straightens it, and cleans the lighting. It works best with the paper on a darker table.
 
 ## Google Drive setup
@@ -40,7 +40,9 @@ This is a one-time setup of about 10 minutes. It's free. You make a Google "clie
 Notes:
 - While the app is in "Testing" mode, Google shows a warning screen ("Google hasn't verified this app"). That's expected for your own app. Click **Continue**.
 - The app only asks for the `drive.file` permission, so it can only see the files and the `Sketch Quest` folder it created, not the rest of your Drive.
-- Google's sign-in lasts about an hour. After that, new scans wait on the device (shown with a cloud icon in the Gallery) until you tap **Connect** or **Upload pending scans** in Settings. Your progress also syncs whenever you're connected.
+- Google's sign-in lasts about an hour. After that, new scans wait on the device (shown with a cloud icon in the Gallery) until you tap **Connect** or **Upload pending scans** in Settings, or **Check Drive** in the Gallery. Your progress also syncs whenever you're connected.
+- While you're connected, the Gallery also brings in drawings you scanned on other devices. Use the same Google account and the same client ID on each one.
+- Deleting a drawing removes it from that device only. It stays on Google Drive and on your other devices, and the Gallery has a link to bring it back.
 
 ## Reference photos setup
 

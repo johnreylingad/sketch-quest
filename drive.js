@@ -51,12 +51,12 @@ const Drive = (() => {
     if (t && window.google && google.accounts) try { google.accounts.oauth2.revoke(t); } catch (e) {}
   }
 
-  async function api(url, opt = {}) {
+  async function api(url, opt = {}, as = 'json') {
     const t = token(); if (!t) { const e = new Error('Google Drive needs you to sign in again.'); e.auth = true; throw e; }
     const res = await fetch(url, {...opt, headers: {...(opt.headers || {}), Authorization: 'Bearer ' + t}});
     if (res.status === 401) { set(K.tok, null); const e = new Error('Google Drive needs you to sign in again.'); e.auth = true; throw e; }
     if (!res.ok) { let m = 'Google Drive said ' + res.status; try { const j = await res.json(); if (j.error && j.error.message) m = j.error.message; } catch (e) {} throw new Error(m); }
-    return res.status === 204 ? null : res.json();
+    return res.status === 204 ? null : res[as]();
   }
   const q = s => encodeURIComponent(s);
 
@@ -84,10 +84,21 @@ const Drive = (() => {
     return api(url, {method, body: fd});
   }
 
-  async function uploadImage(blob, name, description) {
+  async function uploadImage(blob, name, description, props) {
     const parent = await folder();
-    return multipart({name, parents: [parent], description: description || ''}, blob, 'POST');
+    return multipart({name, parents: [parent], description: description || '', appProperties: props || {}}, blob, 'POST');
   }
+  /* Every drawing this app has uploaded, from any device, newest first.
+     Not limited to one folder, so drawings moved around in Drive are still found. */
+  async function listImages() {
+    const out = []; let page = '';
+    do {
+      const r = await api(`https://www.googleapis.com/drive/v3/files?q=${q("mimeType='image/jpeg' and trashed=false")}&spaces=drive&orderBy=${q('createdTime desc')}&pageSize=200&fields=${q('nextPageToken,files(id,name,description,createdTime,appProperties)')}${page ? '&pageToken=' + q(page) : ''}`);
+      out.push(...(r.files || [])); page = r.nextPageToken;
+    } while (page);
+    return out;
+  }
+  const download = id => api(`https://www.googleapis.com/drive/v3/files/${q(id)}?alt=media`, {}, 'blob');
 
   const PROG = 'sketch-quest-progress.json';
   async function findFile(name) {
@@ -109,5 +120,5 @@ const Drive = (() => {
   const loadProgress = () => loadJson(PROG);
   const saveProgress = obj => saveJson(PROG, obj);
 
-  return {clientId, setClientId, token, connect, disconnect, wasConnected, uploadImage, loadJson, saveJson, loadProgress, saveProgress};
+  return {clientId, setClientId, token, connect, disconnect, wasConnected, uploadImage, listImages, download, loadJson, saveJson, loadProgress, saveProgress};
 })();

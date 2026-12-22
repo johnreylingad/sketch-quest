@@ -180,7 +180,7 @@ function show(v) {
   const on = document.querySelector('.nav a.on'); if (on) { const n = on.parentNode; n.scrollLeft = on.offsetLeft - (n.clientWidth - on.offsetWidth) / 2; }
   if (location.hash.slice(1) !== v && MAIN.includes(v)) history.replaceState(null, '', '#' + v);
   window.scrollTo(0, 0);
-  ({home: renderHome, journey: renderJourney, tools: renderTools, refs: () => Refs.render(), gallery: renderGallery, badges: renderBadges, stats: renderStats, settings: renderSettings, session: renderSession}[v] || (() => {}))();
+  ({home: renderHome, journey: renderJourney, tools: renderTools, refs: () => Refs.render(), gallery: () => { renderGallery(); pullScans(); }, badges: renderBadges, stats: renderStats, settings: renderSettings, session: renderSession}[v] || (() => {}))();
 }
 window.addEventListener('hashchange', () => { const v = location.hash.slice(1); if (MAIN.includes(v) && v !== view) show(v); });
 
@@ -465,11 +465,21 @@ $('sc-file').onchange = async e => {
   if (P.set.autoUp && Drive.clientId()) uploadScan(rec, false);
 };
 const fileName = r => `${r.d} W${pad(r.week || 1)} ${(r.title || 'Drawing').replace(/[\\/:*?"<>|]/g, '').slice(0, 60)}.jpg`;
+/* Uploads one scan. The scan's own id goes with it, so other devices (and this one) can tell which drawing it is. */
+const sending = new Set();
+async function sendScan(rec) {
+  if (sending.has(rec.id)) return;
+  sending.add(rec.id);
+  try {
+    const f = await Drive.uploadImage(rec.blob, fileName(rec), `Sketch Quest. Week ${rec.week}. ${rec.kind}.`, {sq: rec.id, ts: String(rec.ts)});
+    rec.driveId = f.id;
+    if (rec.id in hidden()) hideScans([rec]); else await DB.put(rec); // it may have been deleted during the upload
+  } finally { sending.delete(rec.id); }
+}
 async function uploadScan(rec, interactive) {
   try {
     if (!Drive.token()) { if (!interactive) return false; await Drive.connect(); }
-    const f = await Drive.uploadImage(rec.blob, fileName(rec), `Sketch Quest. Week ${rec.week}. ${rec.kind}.`);
-    rec.driveId = f.id; await DB.put(rec);
+    await sendScan(rec);
     if (view === 'gallery') renderGallery();
     toast('Saved to Google Drive'); return true;
   } catch (e) {
@@ -477,6 +487,79 @@ async function uploadScan(rec, interactive) {
     return false;
   }
 }
+
+/* Drawings deleted here stay on Drive. Remember them, so they don't come back on the next check. {scan id: Drive id} */
+const HKEY = 'sketchquest.hidden';
+const hidden = () => { try { return JSON.parse(localStorage.getItem(HKEY)) || {}; } catch (e) { return {}; } };
+function hideScans(recs) {
+  const h = hidden(); recs.forEach(r => { h[r.id] = r.driveId || ''; });
+  try { localStorage.setItem(HKEY, JSON.stringify(h)); } catch (e) {}
+}
+async function makeThumb(blob) {
+  const u = URL.createObjectURL(blob), img = new Image();
+  try {
+    img.src = u; await img.decode();
+    const w = img.naturalWidth, h = img.naturalHeight, k = 360 / Math.max(w, h), c = document.createElement('canvas');
+    c.width = Math.max(1, Math.round(w * k)); c.height = Math.max(1, Math.round(h * k));
+    c.getContext('2d').drawImage(img, 0, 0, c.width, c.height);
+    return {w, h, thumb: c.toDataURL('image/jpeg', .8)};
+  } finally { URL.revokeObjectURL(u); }
+}
+/* Builds a gallery entry from a Drive file. Files uploaded before scan ids existed only have their name to go by. */
+function recFromFile(f) {
+  const p = f.appProperties || {}, ts = +p.ts || Date.parse(f.createdTime) || Date.now();
+  const n = /^(\d{4}-\d\d-\d\d) W(\d+) (.*)$/.exec(f.name.replace(/\.jpe?g$/i, ''));
+  const kind = /Week \d+\. (\w+)\./.exec(f.description || '');
+  return {id: p.sq || 'd' + f.id, ts, d: n ? n[1] : ymd(new Date(ts)), title: (n ? n[3] : f.name.replace(/\.jpe?g$/i, '')) || 'Drawing',
+    kind: kind ? kind[1] : 'free', week: n ? +n[2] : 1, driveId: f.id};
+}
+let pulling = null, pullMsg = '';
+/* Brings drawings scanned on other devices into this gallery. */
+function pullScans() {
+  if (!Drive.token()) return Promise.resolve(0);
+  return pulling || (pulling = doPull().finally(() => { pulling = null; if (view === 'gallery') renderGallery(); if (view === 'home') renderHome(); }));
+}
+async function doPull() {
+  let n = 0, bad = 0;
+  try {
+    const files = await Drive.listImages(), all = await DB.all(), h = hidden();
+    const byId = new Map(all.map(r => [r.id, r])), onDrive = new Set([...all.map(r => r.driveId), ...Object.values(h)].filter(Boolean));
+    const todo = new Map();
+    for (const f of files) {
+      if (onDrive.has(f.id)) continue;
+      const r = recFromFile(f), mine = byId.get(r.id);
+      if (r.id in h) { if (!h[r.id]) hideScans([r]); continue; }
+      if (mine) { // scanned here, but the upload's answer got lost
+        if (!mine.driveId && !sending.has(r.id) && !(r.id in hidden())) { mine.driveId = f.id; await DB.put(mine); }
+        continue;
+      }
+      todo.set(r.id, r);
+    }
+    let i = 0;
+    for (const r of todo.values()) {
+      pullMsg = `Getting drawing ${++i} of ${todo.size} from Google Drive…`;
+      if (view === 'gallery') $('ga-info').textContent = pullMsg;
+      try {
+        r.blob = await Drive.download(r.driveId);
+        Object.assign(r, await makeThumb(r.blob));
+      } catch (e) { if (e.auth) throw e; bad++; continue; }
+      if (r.id in hidden()) continue;
+      await DB.put(r); n++;
+      if (view === 'gallery' && (n === 1 || n % 10 === 0)) await renderGallery();
+    }
+    pullMsg = bad ? `${bad} drawing${bad === 1 ? '' : 's'} couldn't be loaded from Google Drive. Try Check Drive again.` : '';
+  } catch (e) { pullMsg = e.auth ? '' : e.message === 'Failed to fetch' ? 'Could not reach Google Drive. Check your connection.' : e.message; }
+  if (n) { await refreshScanCount(); toast(`${n} drawing${n === 1 ? '' : 's'} added from Google Drive`); }
+  return n;
+}
+/* From a tap: signs in first if Google's one hour sign-in has run out. */
+async function checkDrive() {
+  if (!Drive.clientId()) return show('settings');
+  if (!Drive.token()) { try { await Drive.connect(); } catch (e) { return toast(e.message); } afterConnect(); return; }
+  const n = await pullScans(); if (!n) toast(pullMsg || 'Your gallery is up to date');
+}
+async function afterConnect() { await pullScans(); await uploadPending(false); await cloudPull(true); Refs.sync(); }
+
 let cmpMode = false, cmpSel = [];
 async function renderGallery() {
   let all = [];
@@ -486,7 +569,18 @@ async function renderGallery() {
   $('ga-info').textContent = all.length ? `${all.length} drawing${all.length === 1 ? '' : 's'}` + (Drive.clientId() ? (pend ? `. ${pend} not on Google Drive yet.` : '. All on Google Drive.') : '. Connect Google Drive in Settings to back them up.') : '';
   $('ga-compare').textContent = cmpMode ? 'Done comparing' : 'Compare two';
   $('ga-compare').hidden = all.length < 2;
-  if (!all.length) { $('ga-grid').innerHTML = `<div class="empty">No drawings yet. Finish a session and scan your page, or tap "Scan a drawing".</div>`; $('ga-cmp').hidden = true; return; }
+  if (pullMsg) $('ga-info').textContent = pullMsg;
+  else if (all.length && Drive.clientId() && !Drive.token()) $('ga-info').textContent += ' Tap Check Drive to sign in and get drawings from your other devices.';
+  $('ga-drive').hidden = !Drive.clientId();
+  const gone = Object.values(hidden()).filter(Boolean).length;
+  $('ga-back').hidden = !gone || !Drive.clientId();
+  $('ga-back').textContent = `Bring back ${gone} drawing${gone === 1 ? '' : 's'} deleted from this device`;
+  if (!all.length) {
+    const tip = !Drive.clientId() ? 'To see drawings you scanned on another device, set up Google Drive here too.' : !Drive.token() ? 'To see drawings you scanned on another device, connect Google Drive.' : '';
+    $('ga-grid').innerHTML = `<div class="empty"><p>${pulling ? 'Looking for your drawings on Google Drive…' : 'No drawings yet. Finish a session and scan your page, or tap "Scan a drawing".'}</p>${tip ? `<p>${tip}</p><button class="btn dark" id="ga-connect">${Drive.clientId() ? 'Connect Google Drive' : 'Set up Google Drive'}</button>` : ''}</div>`;
+    if (tip) $('ga-connect').onclick = checkDrive;
+    $('ga-cmp').hidden = true; return;
+  }
   $('ga-grid').innerHTML = all.map(r => `<button class="gi" data-id="${esc(r.id)}" aria-pressed="${cmpSel.includes(r.id)}"><img src="${r.thumb}" alt="" loading="lazy">
     <span>${esc(r.title)}<small>${nice(r.d)}</small></span>
     ${Drive.clientId() ? `<i class="cl ${r.driveId ? '' : 'pend'}" title="${r.driveId ? 'On Google Drive' : 'Not uploaded yet'}"><svg><use href="#${r.driveId ? 'i-check' : 'i-cloud'}"/></svg></i>` : ''}</button>`).join('');
@@ -511,6 +605,8 @@ async function renderGallery() {
   if (cmpMode && cmpSel.length < 2) { cmp.hidden = false; cmp.innerHTML = '<p class="mut">Tap two drawings to compare them.</p>'; }
 }
 $('ga-compare').onclick = () => { cmpMode = !cmpMode; cmpSel = []; renderGallery(); };
+$('ga-drive').onclick = checkDrive;
+$('ga-back').onclick = () => { try { localStorage.removeItem(HKEY); } catch (e) {} renderGallery(); checkDrive(); };
 $('ga-scan').onclick = () => pickScan({kind: 'free', title: ''});
 let vwRec = null, vwUrl = null;
 async function openViewer(id) {
@@ -524,8 +620,8 @@ async function openViewer(id) {
 $('vw-close').onclick = () => { $('viewer').hidden = true; if (vwUrl) URL.revokeObjectURL(vwUrl); vwUrl = null; };
 $('vw-dl').onclick = () => { const a = document.createElement('a'); a.href = vwUrl; a.download = fileName(vwRec); a.click(); };
 $('vw-up').onclick = async () => { $('vw-up').disabled = true; const ok = await uploadScan(vwRec, true); $('vw-up').disabled = false; if (ok) $('vw-up').hidden = true; };
-$('vw-del').onclick = () => ask('Delete this drawing?', vwRec.driveId ? 'It is removed from this device. The copy on Google Drive stays.' : 'It is removed from this device and can\'t be brought back.', async () => {
-  await DB.del(vwRec.id); scanCount = Math.max(0, scanCount - 1); $('vw-close').click(); renderGallery(); toast('Deleted');
+$('vw-del').onclick = () => ask('Delete this drawing?', vwRec.driveId ? 'It is removed from this device. The copies on Google Drive and your other devices stay.' : 'It is removed from this device and can\'t be brought back.', async () => {
+  hideScans([vwRec]); await DB.del(vwRec.id); scanCount = Math.max(0, scanCount - 1); $('vw-close').click(); renderGallery(); toast('Deleted');
 }, 'Delete');
 
 /* ---------- JOURNEY ---------- */
@@ -611,21 +707,21 @@ $('dr-savecid').onclick = () => {
 $('dr-clearcid').onclick = () => ask('Change the client ID?', 'You\'ll need to paste a client ID again and reconnect. Scans on this device are kept.', () => { Drive.disconnect(); Drive.setClientId(null); renderSettings(); });
 $('dr-connect').onclick = async () => {
   if (Drive.token()) { Drive.disconnect(); renderSettings(); return toast('Disconnected from Google Drive'); }
-  try { await Drive.connect(); renderSettings(); toast('Connected to Google Drive'); await cloudPull(true); uploadPending(false); Refs.sync(); }
+  try { await Drive.connect(); renderSettings(); toast('Connected to Google Drive'); await afterConnect(); }
   catch (e) { toast(e.message); renderSettings(); }
 };
 async function uploadPending(interactive) {
   const all = (await DB.all()).filter(r => !r.driveId);
   if (!all.length) { if (interactive) toast('Everything is already on Google Drive'); return; }
   if (!Drive.token()) { if (!interactive) return; try { await Drive.connect(); } catch (e) { return toast(e.message); } }
-  let n = 0; for (const r of all.reverse()) { try { const f = await Drive.uploadImage(r.blob, fileName(r), `Sketch Quest. Week ${r.week}.`); r.driveId = f.id; await DB.put(r); n++; } catch (e) { toast(e.message); break; } }
+  let n = 0; for (const r of all.reverse()) { try { await sendScan(r); n++; } catch (e) { toast(e.message); break; } }
   if (n) toast(`Uploaded ${n} scan${n === 1 ? '' : 's'} to Google Drive`);
   if (view === 'gallery') renderGallery();
 }
 $('dr-upall').onclick = () => uploadPending(true);
 $('dr-sync').onclick = async () => {
   if (!Drive.token()) { try { await Drive.connect(); } catch (e) { return toast(e.message); } }
-  await cloudPull(true); Refs.sync(); renderSettings();
+  await pullScans(); await cloudPull(true); Refs.sync(); renderSettings();
 };
 $('dr-auto').onchange = e => { P.set.autoUp = e.target.checked; save(true); };
 $('se-sound').onchange = e => { P.set.sound = e.target.checked; save(true); if (P.set.sound) beep(); };
@@ -640,8 +736,8 @@ $('se-impgo').onclick = () => {
   try { d = JSON.parse(decodeURIComponent(escape(atob(v.replace(/^SQ1:/, ''))))); if (!d || typeof d !== 'object' || !d.days) throw 0; } catch (e) { return toast('That code doesn\'t look right'); }
   ask('Load this progress?', 'It replaces the streaks, sessions and badges on this device.', () => { P = norm(d); save(); $('se-imp').value = ''; renderSettings(); toast('Progress loaded'); });
 };
-$('se-reset').onclick = () => ask('Reset all progress?', 'This clears streaks, sessions, milestones and badges on this device. Copy your progress code first if you might want it back.', () => { const s = P.set; P = fresh(); P.set = s; save(); renderSettings(); toast('Progress reset'); }, 'Reset');
-$('se-wipe').onclick = () => ask('Delete all scans on this device?', 'Copies already on Google Drive stay there.', async () => { await DB.clear(); scanCount = 0; toast('Scans deleted'); }, 'Delete');
+$('se-reset').onclick = () => ask('Reset all progress?', 'This clears streaks, sessions, milestones and badges on this device. Copy your progress code first if you might want it back.', () => { const s = P.set; P = fresh(); P.set = s; P.wiped = 1; save(); renderSettings(); toast('Progress reset'); }, 'Reset');
+$('se-wipe').onclick = () => ask('Delete all scans on this device?', 'Copies already on Google Drive stay there.', async () => { hideScans(await DB.all()); await DB.clear(); scanCount = 0; toast('Scans deleted'); }, 'Delete');
 
 /* ---------- progress sync through Google Drive ---------- */
 let cloudT = null;
@@ -649,17 +745,20 @@ function cloudSoon() {
   if (!Drive.clientId() || !Drive.token()) return;
   clearTimeout(cloudT); cloudT = setTimeout(() => Drive.saveProgress(P).catch(() => {}), 4000);
 }
+/* A device that has never been used must not replace real progress, however new its clock is. */
+const isBlank = p => !p.wiped && !(p.log || []).length && !['days', 'ms', 'badges'].some(k => Object.keys(p[k] || {}).length);
 async function cloudPull(verbose) {
   if (!Drive.token()) return;
   try {
     const r = await Drive.loadProgress();
-    if (r && r.days && (r.t || 0) > (P.t || 0) + 1000) {
+    if (r && r.days && isBlank(P) && !isBlank(r)) { P = norm(r); save(true); if (MAIN.includes(view)) show(view); if (verbose) toast('Progress loaded from Google Drive'); }
+    else if (r && r.days && !(isBlank(r) && !isBlank(P)) && (r.t || 0) > (P.t || 0) + 1000) {
       const lv = x => `${Object.keys(x.days || {}).length} drawing days, best streak ${x.best || 0}`;
       ask('Use your progress from Google Drive?', `Drive: ${lv(r)}. This device: ${lv(P)}. Drive's copy is newer.`, () => { P = norm(r); save(true); show(view); toast('Progress loaded from Google Drive'); }, 'Use Drive');
     } else { await Drive.saveProgress(P); if (verbose) toast('Progress synced'); }
   } catch (e) { if (verbose) toast(e.message); }
 }
-document.addEventListener('visibilitychange', () => { if (!document.hidden) { if (Drive.token()) { cloudPull(false); Refs.sync(); } if (view === 'home') renderHome(); } });
+document.addEventListener('visibilitychange', () => { if (!document.hidden) { if (Drive.token()) { cloudPull(false); pullScans(); Refs.sync(); } if (view === 'home') renderHome(); } });
 
 /* ---------- start ---------- */
 document.querySelectorAll('.nav a').forEach(a => a.addEventListener('click', e => { e.preventDefault(); show(a.dataset.v); }));
@@ -667,7 +766,7 @@ applyFreezes();
 refreshScanCount().then(() => {
   const v = location.hash.slice(1);
   show(MAIN.includes(v) ? v : 'home');
-  if (Drive.token()) cloudPull(false);
+  if (Drive.token()) { cloudPull(false); pullScans(); }
   Refs.start();
 });
 if ('serviceWorker' in navigator && location.protocol === 'https:') navigator.serviceWorker.register('sw.js').catch(() => {});
