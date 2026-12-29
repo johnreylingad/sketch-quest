@@ -41,6 +41,7 @@
  <a href="#journey" data-v="journey">Journey</a>
  <a href="#tools" data-v="tools">Tools</a>
  <a href="#refs" data-v="refs">References</a>
+ <a href="#book" data-v="book">Book</a>
  <a href="#gallery" data-v="gallery">Gallery</a>
  <a href="#badges" data-v="badges">Badges</a>
  <a href="#stats" data-v="stats">Stats</a>
@@ -225,6 +226,33 @@
  <div class="dock" id="rf-dock" hidden><b id="rf-dockt"></b><div id="rf-dockl"></div></div>
 </section>
 
+<!-- BOOK -->
+<section id="v-book" class="view">
+ <div class="band"><div class="wrap narrow">
+  <h1>Book</h1>
+  <p class="mut mt" id="bk-busy" role="status" hidden></p>
+  <div id="bk-none" hidden>
+   <p class="mut mt">Read your own PDF here while you practice. It stays on this device and is never uploaded.</p>
+   <p class="mut mt" id="bk-again" hidden></p>
+   <button class="btn pri mt" id="bk-choose">Choose a PDF</button>
+  </div>
+  <div id="bk-main" hidden>
+   <div class="card mt">
+    <h2 id="bk-title"></h2>
+    <p class="mut" id="bk-meta"></p>
+    <div class="row"><button class="btn pri" id="bk-read"><span id="bk-readt"></span></button><button class="btn" id="bk-change">Choose another PDF</button></div>
+    <label class="tog mt"><input type="checkbox" id="bk-off" aria-describedby="bk-offinfo"> Available offline</label>
+    <p class="mut small" id="bk-offinfo"></p>
+   </div>
+   <div id="bk-stages" class="mt" hidden>
+    <h2>Stages</h2>
+    <ol class="bkstages" id="bk-stagelist"></ol>
+   </div>
+  </div>
+  <input type="file" id="bk-file" accept="application/pdf,.pdf" hidden>
+ </div></div>
+</section>
+
 <!-- GALLERY -->
 <section id="v-gallery" class="view">
  <div class="band"><div class="wrap">
@@ -372,6 +400,18 @@
  </div>
 </div>
 
+<!-- book reader -->
+<div class="reader" id="reader" hidden role="dialog" aria-modal="true" aria-label="Book reader">
+ <div class="rdbar">
+  <button class="btn" id="br-close">Close</button>
+  <select id="br-stage" aria-label="Go to a stage"></select>
+  <span class="rdzoom"><button class="btn" id="br-out" aria-label="Zoom out">&minus;</button><button class="btn" id="br-fit">Fit width</button><button class="btn" id="br-in" aria-label="Zoom in">+</button></span>
+  <span class="rdpage"><button class="btn" id="br-prev" aria-label="Previous page"><svg><use href="#i-chev"/></svg></button><input id="br-page" inputmode="numeric" autocomplete="off" aria-label="Page"><span id="br-of"></span><button class="btn" id="br-next" aria-label="Next page"><svg><use href="#i-chev"/></svg></button></span>
+ </div>
+ <div class="rdbox" id="br-stage-box"><div class="rdsheet" id="br-sheet"></div></div>
+ <p class="rdwait" id="br-wait" role="status" hidden>Loading page...</p>
+</div>
+
 <!-- sheet for reference photos: viewer, tag editor, matches, session setup -->
 <div class="sheet" id="sheet" hidden role="dialog" aria-modal="true" aria-labelledby="sh-t">
  <div class="shbar"><b id="sh-t"></b><button class="btn" id="sh-x">Close</button></div>
@@ -396,5 +436,6 @@
 <script src="ref-same.js"></script>
 <script src="refs.js"></script>
 <script src="app.js"></script>
+<script src="book.js"></script>
 </body>
 </html>
