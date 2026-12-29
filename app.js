@@ -175,7 +175,7 @@ async function refreshScanCount() { try { scanCount = (await DB.all()).length; }
 
 /* ---------- routing ---------- */
 let view = 'home';
-const MAIN = ['home', 'journey', 'tools', 'refs', 'gallery', 'badges', 'stats', 'settings'];
+const MAIN = ['home', 'journey', 'tools', 'refs', 'book', 'gallery', 'badges', 'stats', 'settings'];
 function show(v) {
   if (v === 'session' && !S) v = 'home';
   if (v === 'stage' && !ST) v = 'tools';
@@ -186,7 +186,7 @@ function show(v) {
   const on = document.querySelector('.nav a.on'); if (on) { const n = on.parentNode; n.scrollLeft = on.offsetLeft - (n.clientWidth - on.offsetWidth) / 2; }
   if (location.hash.slice(1) !== v && MAIN.includes(v)) history.replaceState(null, '', '#' + v);
   window.scrollTo(0, 0);
-  ({home: renderHome, journey: renderJourney, tools: renderTools, refs: () => Refs.render(), gallery: () => { renderGallery(); pullScans(); }, badges: renderBadges, stats: renderStats, settings: renderSettings, session: renderSession}[v] || (() => {}))();
+  ({home: renderHome, journey: renderJourney, tools: renderTools, refs: () => Refs.render(), book: () => Book.render(), gallery: () => { renderGallery(); pullScans(); }, badges: renderBadges, stats: renderStats, settings: renderSettings, session: renderSession}[v] || (() => {}))();
 }
 window.addEventListener('hashchange', () => { const v = location.hash.slice(1); if (MAIN.includes(v) && v !== view) show(v); });
 

@@ -17,6 +17,7 @@ Plain HTML and JavaScript with no build step. Progress is saved in the browser, 
 - **References:** your own reference photos, uploaded in the app or read from a shared Google Drive folder. The app suggests tags for each picture, you fix them, and then you filter by tag and start a gesture (30s to 2 min), short (5 to 15 min) or long (30 min or more) session in random order. Each picture keeps count of how many times you've drawn it.
 - **Presets:** on References, tap a preset to start a whole session with the pictures showing, like ten 30 second poses or a half-hour class that goes from 30 seconds up to 10 minutes. Make your own with **New preset**, with or without fixed filters. Your presets sync between devices.
 - **Test mode:** turn it on in Settings to try any feature without it counting. Nothing you do is saved, and Google Drive is paused. **Leave** in the yellow bar brings everything back as it was.
+- **Book:** read your own PDF in the app while you practice. See [Book](#book).
 - **Gallery:** your scans and uploaded drawings, with side by side comparison (Day 1 vs today). Drawings scanned on one device show up on your others through Google Drive.
 - **Uploading images:** on References and Gallery, tap **Upload images** or drag files or a whole folder onto the page. In the Gallery, each drawing is dated by its file.
 - **Scanner:** take a photo of your page. The app finds the paper, lets you drag the corners, straightens it, and cleans the lighting. It works best with the paper on a darker table.
@@ -64,6 +65,17 @@ To organize the library, move pictures and folders around. Open a folder and tap
 Tap **Folders** or **Pictures** to minimize that section. Each device remembers what you left closed.
 
 Pictures you already have are skipped when you add images, even under another name, in another folder, or resized. If a skipped picture only looks the same, the app shows it next to yours and you can add it anyway. **Find duplicates**, just above the pictures in References, looks for copies already in the library. You choose which copy to keep, and it gets the tags, favorite and drawn counts of the others. Copies added in the app are deleted (Google Drive keeps them in its trash for 30 days). Copies in the shared folder are only hidden in the app.
+
+## Book
+
+Open **Book** and choose a PDF from your phone or PC. The PDF stays on your device: it isn't uploaded, synced or part of this repository. Add it once on each device.
+
+- **Available offline** keeps a copy in this browser, so the book opens without internet and without choosing it again. Turn it on while you're online, on the live app. Turn it off to remove the copy. If the device runs low on space, the browser may clear the copy. The app then asks for the PDF again and still remembers your page.
+- The app remembers your last page on each device.
+- If the PDF is *How to Draw* by Scott Robertson and Thomas Bertling (the 210 page version), the app shows shortcuts to five practice stages and uses the page numbers printed in the book.
+- Swipe or use the arrow keys to turn pages. Pinch, or use + and -, to zoom.
+
+Pages are drawn by [PDF.js](https://mozilla.github.io/pdf.js/) 6.5.438 (Apache 2.0), copied into `pdfjs/` so it works offline.
 
 ## Reference photos setup
 
