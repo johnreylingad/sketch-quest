@@ -115,6 +115,15 @@ const Book = (() => {
     toast('The copy was removed from this device'); render();
   }
 
+  /* Opens a page by its printed number, for links from the guided exercises. */
+  async function open(page) {
+    if (!looked) await look();
+    if (busy) return toast('Your book is still loading. Try again in a moment');
+    if (!file) return toast('Choose your PDF on the Book page first');
+    if (!info.guide) return toast('The PDF on the Book page isn\'t How to Draw');
+    read(page - info.guide.add);
+  }
+
   /* ---------- the Book page ---------- */
   async function look() { // is there a copy from an earlier visit?
     if (looked) return; looked = true;
@@ -173,7 +182,7 @@ const Book = (() => {
     if (!R) return;
     const r = R; R = null;
     if (r.job) r.job.cancel(); if (r.task) r.task.destroy();
-    $('reader').hidden = true; sheet.innerHTML = ''; document.body.style.overflow = ''; keepAwake(false); render();
+    $('reader').hidden = true; sheet.innerHTML = ''; document.body.style.overflow = ''; keepAwake(Guided.awake()); render();
   }
   const fit = () => Math.min(box.clientWidth / R.w, box.clientHeight / R.h); // screen pixels per PDF point for the whole page
   const wide = () => box.clientWidth / R.w / fit(); // the zoom that fills the width
@@ -268,5 +277,5 @@ const Book = (() => {
   box.addEventListener('touchcancel', () => { pinch = swipe = null; });
   new ResizeObserver(() => { if (R && R.w) { size(); clearTimeout(drawT); drawT = setTimeout(() => { if (R && R.doc) draw(); }, 180); } }).observe(box);
 
-  return {render, close};
+  return {render, close, open};
 })();
