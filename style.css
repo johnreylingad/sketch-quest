@@ -439,6 +439,9 @@ textarea{min-height:80px;font-size:13px!important;font-family:ui-monospace,monos
 .gdfig figcaption{padding:8px 12px;font-weight:800;font-size:14px;border-bottom:1px solid var(--p2)}
 .gdzoom{display:block;width:100%;padding:0;cursor:zoom-in}
 .gdzoom svg{display:block;width:100%;height:auto}
+.gdspin{cursor:grab;touch-action:pan-y;user-select:none;-webkit-user-select:none}
+.gdspin:active{cursor:grabbing}
+.gdfig.big .gdspin{cursor:grab;touch-action:none}
 .gdfig.big{position:fixed;inset:0;z-index:30;border:0;border-radius:0;display:flex;flex-direction:column;padding:env(safe-area-inset-top) 0 env(safe-area-inset-bottom)}
 .test .gdfig.big{top:calc(48px + env(safe-area-inset-top));padding-top:0}
 .gdfig.big .gdzoom{flex:1;min-height:0;cursor:zoom-out}

@@ -22,7 +22,7 @@ const Guided = (() => {
         {name: 'Band and contour', pp: [100, 101], do: 'Halve the bottom half to find the lower edge of the label band, and wrap the band around the corner. Then darken the contour.',
           check: 'The outside lines are heaviest, the edges between two visible faces are lighter, and the band is lightest.'}],
       turn: {name: 'Rotation', do: ['Draw the same carton from two other angles, without help. Start each one with its bounding box. Turn it the other way for the first, and lower the eye level for the second.', 'Draw the same carton from three other angles, without help. Start each one with its bounding box. Turn it the other way, then lower the eye level, then show the end with the folded gable almost straight on.']},
-      sliders: {yaw: ['Turn the carton', -80, 80, -35, 1], eye: ['Eye level', 1.4, 4, 3.6, .05]}, extra: overlay},
+      sliders: {yaw: ['Turn the carton', -180, 180, -35, 1], eye: ['Eye level', .2, 5, 3.6, .05]}, extra: overlay},
     {id: 'bedside', title: 'Bedside table', type: 'Product', sub: 'The same skills, plus an open drawer',
       warm: 'Draw loose boxes, then find the center of one face on each with diagonals.',
       steps: [
@@ -37,7 +37,7 @@ const Guided = (() => {
         {name: 'Details and contour', pp: [100, 101], do: 'Add the sides and the inside of the drawer, then the knob. Darken the contour.',
           check: 'You can see into the drawer because the horizon line is above it. The outside lines are heavier than the inside ones.'}],
       turn: {name: 'Rotation', do: ['Draw the same table from two other angles, without help. Start each one with its bounding box. Turn it the other way for the first, and lower the eye level for the second.', 'Draw the same table from three other angles, without help. Start each one with its bounding box. Turn it the other way, then lower the eye level, then draw it almost straight on.']},
-      sliders: {yaw: ['Turn the table', -80, 80, -35, 1], eye: ['Eye level', .7, 2, 1.85, .05]}, extra: overlay},
+      sliders: {yaw: ['Turn the table', -180, 180, -35, 1], eye: ['Eye level', .2, 2.5, 1.85, .05]}, extra: overlay},
     {id: 'room', title: 'Simple room', type: 'Interior', sub: 'One-point perspective, with the bedside table in it',
       warm: 'Draw a horizon line with one vanishing point. Add loose boxes above, on and below the line, all receding to that point.',
       steps: [
@@ -156,9 +156,10 @@ const Guided = (() => {
       const val = id => R.sl[id] == null ? k[id][3] : R.sl[id], cam = () => S.cam(Object.fromEntries(Object.keys(k).map(id => [id, val(id)])));
       const inner = () => Scenes.svg(S, S.turned(cam()), x.title + ' from the angle you chose');
       c.innerHTML = figs(S, pic('Reference', Scenes.svg(S, S.ref(S.cam()), 'Reference: ' + x.title)), open ? pic('Your angle', inner(), 'gdlive') : `<figure class="gdfig"><figcaption>Your turn</figcaption>${waiting(S)}</figure>`)
-        + (open ? `<div class="gdsl">${Object.keys(k).map(id => `<label>${k[id][0]}<input type="range" data-s="${id}" min="${k[id][1]}" max="${k[id][2]}" step="${k[id][4]}" value="${val(id)}"></label>`).join('')}</div>` + checkBox('Move the sliders to match each angle you drew, then compare the convergence and the proportions.') : todo(t.name, t.do[R.len === 60 ? 1 : 0]) + pages(x.id === 'room' ? [53] : [51, 52]))
+        + (open ? `<div class="gdsl">${Object.keys(k).map(id => `<label>${k[id][0]}<input type="range" data-s="${id}" min="${k[id][1]}" max="${k[id][2]}" step="${k[id][4]}" value="${val(id)}"></label>`).join('')}</div>` + checkBox((k.yaw ? 'Drag the picture or move the sliders' : 'Move the sliders') + ' to match each angle you drew, then compare the convergence and the proportions.') : todo(t.name, t.do[R.len === 60 ? 1 : 0]) + pages(x.id === 'room' ? [53] : [51, 52]))
         + row(true, open ? on : 'Check my drawings');
       c.querySelectorAll('[data-s]').forEach(s => { s.oninput = () => { R.sl[s.dataset.s] = +s.value; c.querySelector('.gdlive .gdzoom').innerHTML = inner(); }; s.onchange = store; });
+      if (open && k.yaw) spin(c.querySelector('.gdlive .gdzoom'), c.querySelector('[data-s=yaw]'));
       fwd = () => { if (open) return move(1); R.open.turn = 1; store(); render(); show1(); };
       back = () => { if (!open) return move(-1); R.open.turn = 0; store(); render(); };
     } else if (me === 'extra') {
@@ -191,9 +192,22 @@ const Guided = (() => {
     }
     $('gd-next').onclick = fwd; $('gd-back').onclick = back;
     $('gd-quit').onclick = () => { if (spent() > 30) ask('End this session?', 'The time so far won\'t be saved.', stop, 'End'); else stop(); };
-    c.querySelectorAll('.gdzoom').forEach(z => z.onclick = () => z.parentNode.classList.toggle('big'));
+    c.querySelectorAll('.gdzoom').forEach(z => z.onclick = () => z.dragged ? z.dragged = false : z.parentNode.classList.toggle('big'));
     c.querySelectorAll('[data-pp]').forEach(p => p.onclick = () => Book.open(+p.dataset.pp));
     if (me !== 'save') timer(PP[R.ph][2] * 60);
+  }
+  /* Drag sideways on the picture to turn the object, all the way around. A tap still enlarges it. */
+  function spin(el, slider) {
+    let from = null;
+    el.classList.add('gdspin');
+    el.onpointerdown = e => { if (e.button) return; el.dragged = false; from = {x: e.clientX, v: +slider.value}; };
+    el.onpointermove = e => {
+      if (!from) return;
+      const dx = e.clientX - from.x;
+      if (!el.dragged) { if (Math.abs(dx) < 6) return; el.dragged = true; el.setPointerCapture(e.pointerId); }
+      slider.value = ((from.v - dx * 360 / Math.min(el.clientWidth * 1.5, 600) + 180) % 360 + 360) % 360 - 180; slider.oninput();
+    };
+    el.onpointerup = el.onpointercancel = () => { if (from && el.dragged) store(); from = null; };
   }
   /* After a reveal, brings the pictures back into view on a small screen. */
   function show1() { const f = document.querySelector('.gdfigs'), last = f && f.lastElementChild; if (!last) return; const r = last.getBoundingClientRect(); if (r.top < 70 || r.bottom > innerHeight - 70) last.scrollIntoView({block: 'start'}); }
