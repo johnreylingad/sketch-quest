@@ -401,8 +401,10 @@
 <div class="mdview" id="mdview" hidden role="dialog" aria-modal="true" aria-labelledby="mv-t">
  <div class="shbar"><button class="btn" id="mv-x">Close</button><b id="mv-t"></b><button class="btn pri" id="mv-use"></button></div>
  <div class="mvstage" id="mv-s" tabindex="0" aria-describedby="mv-h"></div>
- <p class="mvhint" id="mv-h">Drag in any direction to turn it</p>
- <button class="btn mvreset" id="mv-r" hidden>Reset view</button>
+ <div class="mvover"><p class="mvhint" id="mv-h"><span class="byfinger">Drag to turn it, pinch to zoom</span><span class="bymouse">Drag to turn it, scroll to zoom, Shift and drag to slide</span></p><p class="mvoff" id="mv-off" role="status" hidden></p></div>
+ <div class="mvbar"><button class="btn" id="mv-hor" aria-pressed="false">Horizon line</button>
+  <span class="mvzoom" role="group" aria-label="Zoom"><button class="btn" id="mv-out" aria-label="Zoom out">&minus;</button><span id="mv-z">100%</span><button class="btn" id="mv-in" aria-label="Zoom in">+</button></span>
+  <button class="btn" id="mv-r" disabled>Reset</button></div>
 </div>
 
 <!-- sheet for reference photos: viewer, tag editor, matches, session setup -->

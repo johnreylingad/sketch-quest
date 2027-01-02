@@ -143,13 +143,16 @@ const Shapes = (() => {
     const X = Math.max(...P.map(p => Math.abs(p[0]))), up = Math.min(...P.map(p => p[1])), down = Math.max(...P.map(p => p[1]));
     return {k: Math.min((w / 2 - pad) / X, (h - 2 * pad) / (down - up)), mid: (up + down) / 2};
   }
-  /* The picture of a model for a view {id, yaw, tilt}, w by h pixels. It keeps the same size while it turns sideways. */
-  function draw(view, w, h, pad = 12) {
+  /* The picture of a model for a view {id, yaw, tilt}, w by h pixels. It keeps the same size while it turns sideways.
+     zoom enlarges the picture and dx, dy slide it. The viewer stays where they are, so the perspective doesn't change.
+     horizon draws the horizon line, and out(y) hears where it is, which can be outside the picture. */
+  function draw(view, w, h, pad = 12, {zoom = 1, dx = 0, dy = 0, horizon = false, out} = {}) {
     const m = ready(find(view.id)), {x, y, z, R} = m.size, tilt = view.tilt == null ? m.tilt : view.tilt; // a view saved before tilting existed has none
-    const at = fit(m.size, tilt, w, h, pad), k = Math.min(at.k, 1.5 * fit(m.size, m.tilt, w, h, pad).k); // a tall thin object isn't blown up when seen from above
-    const v = orbit({x, y, z, R, yaw: view.yaw, tilt, k, px: w / 2, py: h / 2 - k * at.mid, w, h}), W = Math.max(1, Math.min(2, Math.min(w, h) / 320)) * (m.fine || 1);
+    const at = fit(m.size, tilt, w, h, pad), k = zoom * Math.min(at.k, 1.5 * fit(m.size, m.tilt, w, h, pad).k); // a tall thin object isn't blown up when seen from above
+    const v = orbit({x, y, z, R, yaw: view.yaw, tilt, k, px: w / 2 + dx, py: h / 2 - k * at.mid + dy, w, h}), W = Math.max(1, Math.min(2, Math.min(w, h) / 320)) * (m.fine || 1);
     const light = m.ownTone ? null : [0, 1, 2].map(i => -.4 * v.r[i] + .8 * v.u[i] - .45 * v.f[i]); // from the viewer's upper left, so the object turns under a fixed lamp
-    return `<svg viewBox="0 0 ${w} ${h}" role="img" aria-label="${m.name}">${paint(m.sorted, v, {shade: 1, w: W, c: 1.5 * W, light})}</svg>`;
+    if (out) out(v.hy);
+    return `<svg viewBox="0 0 ${w} ${h}" role="img" aria-label="${m.name}">${paint(m.sorted, v, {shade: 1, w: W, c: 1.5 * W, light})}${horizon ? Scenes.kit.horizon(v) : ''}</svg>`;
   }
   return {LIST, find, ready, start, draw, kit: {lathe, strap, armchair, mug, lamp, MUG}};
 })();
