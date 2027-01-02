@@ -175,7 +175,7 @@ async function refreshScanCount() { try { scanCount = (await DB.all()).length; }
 
 /* ---------- routing ---------- */
 let view = 'home';
-const MAIN = ['home', 'journey', 'guided', 'tools', 'refs', 'book', 'gallery', 'badges', 'stats', 'settings'];
+const MAIN = ['home', 'journey', 'guided', 'models', 'tools', 'refs', 'book', 'gallery', 'badges', 'stats', 'settings'];
 function show(v) {
   if (v === 'session' && !S) v = 'home';
   if (v === 'stage' && !ST) v = 'tools';
@@ -186,7 +186,7 @@ function show(v) {
   const on = document.querySelector('.nav a.on'); if (on) { const n = on.parentNode; n.scrollLeft = on.offsetLeft - (n.clientWidth - on.offsetWidth) / 2; }
   if (location.hash.slice(1) !== v && MAIN.includes(v)) history.replaceState(null, '', '#' + v);
   window.scrollTo(0, 0);
-  ({home: renderHome, journey: renderJourney, guided: () => Guided.render(), tools: renderTools, refs: () => Refs.render(), book: () => Book.render(), gallery: () => { renderGallery(); pullScans(); }, badges: renderBadges, stats: renderStats, settings: renderSettings, session: renderSession}[v] || (() => {}))();
+  ({home: renderHome, journey: renderJourney, guided: () => Guided.render(), models: () => Models.render(), tools: renderTools, refs: () => Refs.render(), book: () => Book.render(), gallery: () => { renderGallery(); pullScans(); }, badges: renderBadges, stats: renderStats, settings: renderSettings, session: renderSession}[v] || (() => {}))();
 }
 window.addEventListener('hashchange', () => { const v = location.hash.slice(1); if (MAIN.includes(v) && v !== view) show(v); });
 
@@ -242,8 +242,8 @@ $('h-scan').onclick = () => pickScan({kind: 'free', title: ''});
 
 /* ---------- SESSION ---------- */
 let S = null, sTick = null;
-function startSession(t) {
-  S = {task: t, step: P.set.warm > 0 ? 'warm' : 'ex', warm: WARMUPS[Math.floor(Math.random() * WARMUPS.length)],
+function startSession(t, model) { // model: a view from the 3D library to draw from
+  S = {task: t, model, step: P.set.warm > 0 ? 'warm' : 'ex', warm: WARMUPS[Math.floor(Math.random() * WARMUPS.length)],
     wc: new Clock(), ec: new Clock(), life: false, bldg: false, scans: []};
   show('session');
 }
@@ -276,7 +276,9 @@ function renderSession() {
       ${T.week && T.kind !== 'prompt' ? `<p class="tip"><b>This week:</b> ${esc(WEEKS[T.week - 1].f)}</p>` : ''}
       <div class="clock" id="s-clock">${mmss(total)}</div><div class="ring"><i id="s-ring"></i></div>
       <div class="row"><button class="btn pri" id="s-go">Start timer</button><button class="btn dark" id="s-done">I'm done</button>${T.kind === 'prompt' ? '<button class="btn" id="s-reroll">Different prompt</button>' : ''}<button class="btn" id="s-swap">Pick another exercise</button><button class="btn" id="s-quit">Cancel</button></div>
-      <div id="s-pick" hidden></div></div>`;
+      <div id="s-pick" hidden></div>
+      <div id="s-model"></div></div>`;
+    Models.slot($('s-model'), S.model, v => { S.model = v; renderSession(); });
     let rang = false;
     const upd = () => {
       const left = total - S.ec.secs, c = $('s-clock');
@@ -314,7 +316,7 @@ function renderSession() {
     $('s-back').onclick = () => { S.step = 'ex'; renderSession(); };
     $('s-finish').onclick = () => {
       const T2 = S.task;
-      logSession({kind: T2.kind, cat: T2.cat, level: T2.level, title: T2.title, week: T2.week || weekNo(), min: mins, life: S.life, bldg: S.bldg, scans: S.scans.map(r => r.id)});
+      logSession({kind: T2.kind, cat: T2.cat, level: T2.level, title: T2.title, week: T2.week || weekNo(), min: mins, ...(S.model ? {model: S.model.id} : {}), life: S.life, bldg: S.bldg, scans: S.scans.map(r => r.id)});
       const s = streak(); S = null; keepAwake(false);
       toast(s > 1 ? `Session saved. ${s} day streak!` : 'Session saved. Your streak has started!');
       show('home');

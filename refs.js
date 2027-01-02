@@ -1070,5 +1070,5 @@ const Refs = (() => {
     if (TEST.on) draw(); else analyze(); // tagging that wouldn't be kept only starts from the button
   }
   const render = () => init().then(draw);
-  return {start, render, add, place, resetCounts, sync: async () => { await syncUps(); await sync(); }, _t: {mergeRec, parseFolder, stem}};
+  return {start, render, add, sheet, closeSheet, place, resetCounts, sync: async () => { await syncUps(); await sync(); }, _t: {mergeRec, parseFolder, stem}};
 })();
