@@ -37,17 +37,18 @@ const TWISTS = {
 };
 const PROMPT_MIN = {1: 8, 2: 12, 3: 15, 4: 20, 5: 25};
 
-function suggestedLevels(week) {
-  if (week <= 12) return [1, 2];
-  if (week <= 24) return [2, 3, 4];
+/* The levels that suit you, by the number of guided sessions you've done. */
+function suggestedLevels(done) {
+  if (done < 3) return [1, 2];
+  if (done < 6) return [2, 3];
   return [3, 4, 5];
 }
 
-function rollPrompt(cat, level, week) {
+function rollPrompt(cat, level, done) {
   const cats = Object.keys(PROMPTS);
   const r = a => a[Math.floor(Math.random() * a.length)];
   const c = cat === 'any' ? r(cats) : cat;
-  const lv = level === 'auto' ? r(suggestedLevels(week || 1)) : +level;
+  const lv = level === 'auto' ? r(suggestedLevels(done || 0)) : +level;
   const subject = r(PROMPTS[c][lv].split('|'));
   const tw = r(TWISTS[lv]);
   return {cat: c, level: lv, subject, twist: tw[0], min: Math.max(5, PROMPT_MIN[lv] + tw[1])};

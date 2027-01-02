@@ -1,5 +1,5 @@
 /* The Models page: search the 3D library in model-shapes.js, turn an object fullscreen and use it in an exercise.
-   Uses helpers from app.js and the sheet from refs.js. A view is {id, yaw, eye}: a model at one angle and eye level. */
+   Uses helpers from app.js and the sheet from refs.js. A view is {id, yaw, tilt}: a model turned sideways and up or down, in degrees. */
 const Models = (() => {
   const name = v => Shapes.find(v.id).name, square = v => Shapes.draw(v, 300, 300);
   const cap = s => s[0].toUpperCase() + s.slice(1);
@@ -36,9 +36,8 @@ const Models = (() => {
   let V = null, done = null, from = null, due = 0, back = null;
   const stage = $('mv-s');
   function open(view, label, then) {
-    V = {...view}; done = then; back = document.activeElement;
-    Shapes.ready(Shapes.find(V.id));
-    $('mv-t').textContent = name(V); $('mv-use').textContent = label; $('mdview').hidden = false; $('mv-h').classList.remove('off');
+    V = {...Shapes.start(Shapes.find(view.id)), ...view}; done = then; back = document.activeElement;
+    $('mv-t').textContent = name(V); $('mv-use').textContent = label; $('mdview').hidden = false; $('mv-h').classList.remove('off'); $('mv-r').hidden = true;
     keepAwake(true); paint(); stage.focus({preventScroll: true});
   }
   function close() {
@@ -50,29 +49,29 @@ const Models = (() => {
   function paint() {
     if (!V) return;
     stage.innerHTML = Shapes.draw(V, stage.clientWidth, stage.clientHeight, 24);
-    stage.setAttribute('aria-label', `${name(V)}, turned ${Math.round(V.yaw)} degrees`);
+    stage.setAttribute('aria-label', `${name(V)}, turned ${Math.round(V.yaw)} degrees, tilted ${Math.round(V.tilt)} degrees`);
   }
   const soon = () => { if (!due) due = requestAnimationFrame(() => { due = 0; paint(); }); };
-  function turn(yaw, eye) {
-    const [lo, hi] = Shapes.find(V.id).eyes;
-    V.yaw = ((yaw + 180) % 360 + 360) % 360 - 180; V.eye = Math.min(hi, Math.max(lo, eye)); $('mv-h').classList.add('off'); soon();
-  }
-  const range = () => { const [lo, hi] = Shapes.find(V.id).eyes; return hi - lo; };
-  stage.onpointerdown = e => { if (e.button || from) return; from = {id: e.pointerId, x: e.clientX, y: e.clientY, yaw: V.yaw, eye: V.eye}; stage.setPointerCapture(e.pointerId); };
+  const wrap = d => ((d + 180) % 360 + 360) % 360 - 180;
+  function turn(yaw, tilt) { V.yaw = wrap(yaw); V.tilt = wrap(tilt); $('mv-h').classList.add('off'); $('mv-r').hidden = false; soon(); }
+  const side = tilt => Math.abs(tilt) > 90 ? -1 : 1; // upside down, sideways is the other way around
+  stage.onpointerdown = e => { if (e.button || from) return; from = {id: e.pointerId, x: e.clientX, y: e.clientY, yaw: V.yaw, tilt: V.tilt}; stage.setPointerCapture(e.pointerId); };
   stage.onpointermove = e => {
     if (!from || e.pointerId !== from.id) return;
     const dx = e.clientX - from.x, dy = e.clientY - from.y;
     if (!from.on) { if (Math.hypot(dx, dy) < 4) return; from.on = true; }
-    turn(from.yaw - dx * 360 / Math.min(stage.clientWidth * 1.5, 900), from.eye + dy * range() / Math.min(stage.clientHeight * .8, 600));
+    const k = 360 / Math.min(stage.clientWidth * 1.5, 900);
+    turn(from.yaw - dx * k * side(from.tilt), from.tilt + dy * k);
   };
   stage.onpointerup = stage.onpointercancel = e => { if (from && e.pointerId === from.id) from = null; };
   new ResizeObserver(soon).observe(stage);
   $('mv-x').onclick = close;
+  $('mv-r').onclick = () => { const {yaw, tilt} = Shapes.start(Shapes.find(V.id)); turn(yaw, tilt); $('mv-r').hidden = true; stage.focus({preventScroll: true}); };
   $('mv-use').onclick = () => done({...V});
   document.addEventListener('keydown', e => {
     if (!V || !$('sheet').hidden || !$('modal').hidden) return;
-    const d = {ArrowLeft: [5, 0], ArrowRight: [-5, 0], ArrowUp: [0, -.03], ArrowDown: [0, .03]}[e.key];
-    if (d) { e.preventDefault(); turn(V.yaw + d[0], V.eye + d[1] * range()); } else if (e.key === 'Escape') close();
+    const d = {ArrowLeft: [5, 0], ArrowRight: [-5, 0], ArrowUp: [0, -5], ArrowDown: [0, 5]}[e.key];
+    if (d) { e.preventDefault(); turn(V.yaw + d[0] * side(V.tilt), V.tilt + d[1]); } else if (e.key === 'Escape') close();
   }, true); // before the sheet's own Escape, which would hide it first
 
   /* ---------- use in exercise ---------- */
@@ -80,24 +79,16 @@ const Models = (() => {
     const go = f => { Refs.closeSheet(); close(); f(); };
     /* Starting something new drops a session in progress, so ask first when there's time on it. */
     const begin = f => { if (S && S.wc.secs + S.ec.secs > 30) ask('Leave your current exercise?', `The time so far on "${S.task.title}" won't be saved.`, () => go(f), 'Leave'); else go(f); };
-    const room = Shapes.find(v.id).type === 'room', now = S || Guided.drawing(); let week = weekNo();
-    const item = (k, t, sub, kind) => `<button class="mv" data-k="${k}"><span>${esc(t)}${kind === 'arch' ? '<span class="tag arch">Architecture</span>' : ''}</span><small>${sub}</small></button>`;
+    const room = Shapes.find(v.id).type === 'room', now = S || Guided.drawing();
+    const item = (k, t, sub) => `<button class="mv" data-k="${k}"><span>${esc(t)}</span><small>${sub}</small></button>`;
     Refs.sheet(`Draw the ${name(v).toLowerCase()} in`, `<div class="narrow">
       ${now ? `<h3>Your current exercise</h3><div class="mvlist">${item('now', S ? S.task.title : Guided.busy(), '')}</div>` : ''}
-      <h3${now ? ' class="mt"' : ''}>Practice</h3><div class="mvlist">${item('free', 'Free practice', P.set.fmin + ' min')}${item('own', room ? 'Room checklist' : 'Product checklist', Guided.len() + ' min')}</div>
-      <h3 class="mt">Journey</h3><label class="fld">Week <select id="mu-w">${WEEKS.map((w, i) => `<option value="${i + 1}"${i + 1 === week ? ' selected' : ''}>${i + 1}. ${esc(w.t)}</option>`).join('')}</select></label>
-      <div class="mvlist" id="mu-l"></div></div>`);
+      <h3${now ? ' class="mt"' : ''}>Practice</h3><div class="mvlist">${item('free', 'Free practice', P.set.fmin + ' min')}${item('own', room ? 'Room checklist' : 'Product checklist', Guided.len() + ' min')}</div></div>`);
     const b = $('sh-b'), low = name(v).toLowerCase();
-    const journey = () => {
-      const W = WEEKS[week - 1], L = [...W.ex.map(e => ['main', e]), ...W.ar.map(e => ['arch', e])];
-      $('mu-l').innerHTML = L.map(([k, e], i) => item(i, e[0], e[2] + ' min', k)).join('');
-      $('mu-l').querySelectorAll('.mv').forEach((x, i) => x.onclick = () => { const [kind, e] = L[i], w = week; begin(() => startSession({kind, week: w, title: e[0], how: e[1], min: e[2]}, v)); });
-    };
-    $('mu-w').onchange = e => { week = +e.target.value; journey(); }; journey();
     if (now) b.querySelector('[data-k=now]').onclick = () => go(() => { if (S) { S.model = v; show('session'); } else Guided.swap(v); });
     b.querySelector('[data-k=free]').onclick = () => begin(() => startSession({kind: 'free', title: 'Free practice: ' + low, how: `Draw the ${low} from this angle. Start with the big simple shapes, then the main proportions, then the details.`, min: P.set.fmin}, v));
     b.querySelector('[data-k=own]').onclick = () => {
-      const f = () => { S = null; Guided.withModel(v); }, busy = Guided.busy();
+      const f = () => { dropSession(); Guided.withModel(v); }, busy = Guided.busy();
       if (busy) ask('End your guided session?', `"${busy}" is still in progress. The time so far won't be saved.`, () => go(f), 'End it'); else begin(f);
     };
   }

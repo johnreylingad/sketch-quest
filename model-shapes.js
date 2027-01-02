@@ -2,7 +2,7 @@
    the Models page, in search and in "Use in exercise". Sizes can be in any unit: the camera fits itself to the object.
    y is up and z points at the viewer. Drawn by the kit in guided-scenes.js. */
 const Shapes = (() => {
-  const {camera, solid, box, decal, tree, paint} = Scenes.kit;
+  const {orbit, solid, box, decal, tree, paint} = Scenes.kit;
 
   /* ---------- builders ---------- */
   /* Turned on a lathe. L is the outline as [radius, height], from the middle of the bottom, up the outside and back in. */
@@ -59,10 +59,11 @@ const Shapes = (() => {
       ...prism(soft([[-.3, .43], [-.17, .43, .03], [-.25, .8, .06], [-.368, .8, .03]]), 'x', -.27, .27)
     ];
   }
+  const MUG = [[0, 0], [.36, 0], [.4, .05], [.41, .95], [.36, .95], [.35, .08], [0, .08]];
   function mug() {
     const bend = v => Math.sign(v) * Math.abs(v) ** .7;
     const path = Array.from({length: 25}, (_, i) => { const a = i * Math.PI / 24; return [.385 + .32 * bend(Math.sin(a) < 1e-9 ? 0 : Math.sin(a)), .5 + .27 * bend(Math.cos(a))]; });
-    return [...lathe([[0, 0], [.36, 0], [.4, .05], [.41, .95], [.36, .95], [.35, .08], [0, .08]]), ...strap(path, .07, .13)];
+    return [...lathe(MUG), ...strap(path, .07, .13)];
   }
   function stool() {
     const at = y => .165 - .065 * y / .42, r = .01;
@@ -109,12 +110,13 @@ const Shapes = (() => {
 
   /* ---------- the library ----------
      make: the faces, or tree: one that's already sorted. eye: the eye level it opens at, in the object's own unit.
-     yaw: the angle it opens at. fine: thinner lines, for a model with a lot in it. type: which checklist suits it, "object" or "room". */
+     yaw: the angle it opens at. D: how far away the viewer stands. fine: thinner lines, for a model with a lot in it. type: which checklist suits it, "object" or "room". */
   const LIST = [
     {id: 'carton', name: 'Milk carton', tags: ['packaging', 'box', 'kitchen'], tree: () => Scenes.carton.tree, eye: 3.6},
     {id: 'bedside', name: 'Bedside table', tags: ['furniture', 'box', 'drawer', 'bedroom', 'nightstand'], tree: () => Scenes.bedside.tree, eye: 1.85},
     {id: 'bed', name: 'Bed', tags: ['furniture', 'box', 'bedroom'], make: bed, eye: 1.6, yaw: 55},
     {id: 'room', name: 'Simple room', tags: ['interior', 'box', 'bedroom', 'window'], tree: () => Scenes.room.tree, eye: 1.5, yaw: 0, D: 6, ownTone: true, fine: .7, type: 'room'},
+    {id: 'corner', name: 'Living room corner', tags: ['interior', 'box', 'living room', 'window', 'furniture'], tree: () => Scenes.corner.tree, eye: 2.2, yaw: 42, D: 8, ownTone: true, fine: .7, type: 'room'},
     {id: 'armchair', name: 'Armchair', tags: ['furniture', 'box', 'living room', 'chair', 'sofa', 'seat'], make: armchair, eye: 1.5},
     {id: 'mug', name: 'Mug', tags: ['ellipse', 'cylinder', 'kitchen', 'cup', 'handle'], make: mug, eye: 2, yaw: -35, D: 4.5},
     {id: 'stool', name: 'Stool', tags: ['furniture', 'ellipse', 'cylinder', 'chair', 'seat'], make: stool, eye: .95, yaw: 25},
@@ -131,18 +133,23 @@ const Shapes = (() => {
     (function walk(n) { if (n) { n.on.forEach(q => P.push(...q.p)); walk(n.front); walk(n.back); } })(t);
     const lo = [0, 1, 2].map(i => P.reduce((v, p) => Math.min(v, p[i]), 1e9)), hi = [0, 1, 2].map(i => P.reduce((v, p) => Math.max(v, p[i]), -1e9));
     const [x, y, z] = lo.map((v, i) => (v + hi[i]) / 2), r = Math.max(...P.map(p => Math.hypot(p[0] - x, p[2] - z)));
-    const D = m.D || 2.4 * Math.max(hi[1] - lo[1], 2 * r);
-    return Object.assign(m, {size: {x, y, z, r, lo: lo[1], hi: hi[1], D}, sorted: t, eyes: [lo[1] + (hi[1] - lo[1]) * .03, y + D * .8]});
+    const D = m.D || 2.4 * Math.max(hi[1] - lo[1], 2 * r), up = Math.atan2(m.eye - y, D);
+    return Object.assign(m, {size: {x, y, z, r, lo: lo[1], hi: hi[1], R: D / Math.cos(up)}, sorted: t, tilt: up * 180 / Math.PI});
   }
-  const start = m => ({id: m.id, yaw: m.yaw == null ? 35 : m.yaw, eye: m.eye});
-  /* The picture of a model for a view {id, yaw, eye}, w by h pixels. It keeps the same size while it turns. */
+  const start = m => ({id: m.id, yaw: m.yaw == null ? 35 : m.yaw, tilt: ready(m).tilt});
+  /* How big the object may be drawn at a tilt, and where its middle goes, so that it stays inside w by h while it turns. */
+  function fit({x, y, z, r, lo, hi, R}, tilt, w, h, pad) {
+    const v = orbit({x, y, z, R, yaw: 0, tilt, k: 1, px: 0, py: 0, w, h}), P = [lo, hi].flatMap(q => Array.from({length: 24}, (_, i) => v.pt([x + r * Math.cos(i * Math.PI / 12), q, z + r * Math.sin(i * Math.PI / 12)])));
+    const X = Math.max(...P.map(p => Math.abs(p[0]))), up = Math.min(...P.map(p => p[1])), down = Math.max(...P.map(p => p[1]));
+    return {k: Math.min((w / 2 - pad) / X, (h - 2 * pad) / (down - up)), mid: (up + down) / 2};
+  }
+  /* The picture of a model for a view {id, yaw, tilt}, w by h pixels. It keeps the same size while it turns sideways. */
   function draw(view, w, h, pad = 12) {
-    const m = ready(find(view.id)), {x, y, z, r, lo, hi, D} = m.size, eye = view.eye, a = view.yaw * Math.PI / 180, s = Math.sin(a), c = Math.cos(a);
-    const V = [lo, hi].flatMap(p => [D - r, D + r].map(q => (eye - p) / q - (eye - y) / D)), up = Math.min(...V), down = Math.max(...V);
-    const F = Math.min((w / 2 - pad) * Math.sqrt(D * D - r * r) / r, (h - 2 * pad) / (down - up)), k = Math.max(1, Math.min(2, Math.min(w, h) / 320)) * (m.fine || 1);
-    const v = camera({x, y, z, D, F, px: w / 2, py: h / 2 - F * (up + down) / 2, w, h, yaw: view.yaw, eye});
-    const light = m.ownTone ? null : [-.4 * c + .45 * s, .8, .4 * s + .45 * c]; // from the viewer's upper left, so the object turns under a fixed lamp
-    return `<svg viewBox="0 0 ${w} ${h}" role="img" aria-label="${m.name}">${paint(m.sorted, v, {shade: 1, w: k, c: 1.5 * k, light})}</svg>`;
+    const m = ready(find(view.id)), {x, y, z, R} = m.size, tilt = view.tilt == null ? m.tilt : view.tilt; // a view saved before tilting existed has none
+    const at = fit(m.size, tilt, w, h, pad), k = Math.min(at.k, 1.5 * fit(m.size, m.tilt, w, h, pad).k); // a tall thin object isn't blown up when seen from above
+    const v = orbit({x, y, z, R, yaw: view.yaw, tilt, k, px: w / 2, py: h / 2 - k * at.mid, w, h}), W = Math.max(1, Math.min(2, Math.min(w, h) / 320)) * (m.fine || 1);
+    const light = m.ownTone ? null : [0, 1, 2].map(i => -.4 * v.r[i] + .8 * v.u[i] - .45 * v.f[i]); // from the viewer's upper left, so the object turns under a fixed lamp
+    return `<svg viewBox="0 0 ${w} ${h}" role="img" aria-label="${m.name}">${paint(m.sorted, v, {shade: 1, w: W, c: 1.5 * W, light})}</svg>`;
   }
-  return {LIST, find, ready, start, draw};
+  return {LIST, find, ready, start, draw, kit: {lathe, strap, armchair, mug, lamp, MUG}};
 })();
