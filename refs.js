@@ -605,7 +605,7 @@ const Refs = (() => {
   }
   function shuffle(a) { a = [...a]; for (let i = a.length - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); [a[i], a[j]] = [a[j], a[i]]; } return a; }
   /* steps: [[pictures, seconds each], ...]. Each picture is used once before any repeats. */
-  function begin(ids, steps, title) {
+  function begin(ids, steps, title, back = 'refs') {
     const byId = new Map(files.map(f => [f.id, f])), secsOf = steps.flatMap(([n, s]) => Array(n).fill(s)); ids = ids.filter(id => byId.has(id)); if (!ids.length) return;
     const pick = []; while (pick.length < secsOf.length) pick.push(...shuffle(ids).map(id => byId.get(id))); pick.length = secsOf.length;
     let gestures = 0;
@@ -615,7 +615,7 @@ const Refs = (() => {
       paint(img, f, 1600, ok => { if (!el.contains(el.querySelector('.load')) || !ST || ST.items[ST.i] !== items[i]) return; if (!ok) { el.innerHTML = '<p class="load">This picture couldn\'t be loaded. Tap Skip.</p>'; return; } el.innerHTML = ''; el.appendChild(img); go(); });
       const nx = pick[i + 1]; if (nx && nx.link) { const p = new Image(); p.referrerPolicy = 'no-referrer'; p.src = sized(nx, 1600); }
     }}));
-    runStage({items, countDone: true, back: 'refs', done: (k, t) => {
+    runStage({items, countDone: true, back, done: (k, t) => {
       if (k < 1) return toast('Nothing counted this time');
       if (gestures) { P.gestures += gestures; P.g[DEVICE] = (P.g[DEVICE] || 0) + gestures; }
       logSession({kind: 'ref', title: `${title}: ${k} picture${k === 1 ? '' : 's'}`, min: t / 60});
@@ -956,6 +956,7 @@ const Refs = (() => {
     $('rf-info').textContent = `${n} picture${n === 1 ? '' : 's'}${nr ? `, ${nr} to review` : ''}.${s}`;
   }
   function draw() {
+    if (view === 'tools') paintGesture();
     if (view !== 'refs') return;
     const setupOn = editing || (!configured() && !ups.size);
     $('rf-setup').hidden = !setupOn; $('rf-main').hidden = $('rf-tags').hidden = $('rf-refresh').hidden = $('rf-select').hidden = setupOn;
@@ -1070,5 +1071,8 @@ const Refs = (() => {
     if (TEST.on) draw(); else analyze(); // tagging that wouldn't be kept only starts from the button
   }
   const render = () => init().then(draw);
-  return {start, render, add, sheet, closeSheet, place, resetCounts, sync: async () => { await syncUps(); await sync(); }, _t: {mergeRec, parseFolder, stem}};
+  /* For the gesture timer: what there is to draw from, everything first and then each folder. */
+  const pool = () => ({loading: !listed && !files.length, folders: [{dir: '', name: 'All references', n: files.length}, ...subDirs('').map(([d, l]) => ({dir: d, name: dirName(d), n: l.length}))]});
+  const gesture = (d, n, secs) => { const l = files.filter(f => within(f, d)); begin((l.length ? l : files).map(f => f.id), [[n, secs]], 'Gesture references', 'tools'); };
+  return {start, render, pool, gesture, add, sheet, closeSheet, place, resetCounts, sync: async () => { await syncUps(); await sync(); }, _t: {mergeRec, parseFolder, stem}};
 })();

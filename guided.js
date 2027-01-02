@@ -302,7 +302,7 @@ const Guided = (() => {
     el.onpointerup = el.onpointercancel = () => { if (from && el.dragged) store(); from = null; };
   }
   /* After a reveal, brings the pictures back into view on a small screen. */
-  function show1() { const f = document.querySelector('.gdfigs'), last = f && f.lastElementChild; if (!last) return; const r = last.getBoundingClientRect(); if (r.top < 70 || r.bottom > innerHeight - 70) last.scrollIntoView({block: 'start'}); }
+  function show1() { const f = document.querySelector('.gdfigs'), last = f && f.lastElementChild; if (!last) return; const r = last.getBoundingClientRect(); if (r.top < document.querySelector('.nav').offsetHeight || r.bottom > innerHeight - 150) last.scrollIntoView({block: 'start'}); }
   function timer(total) {
     let rang = clock.secs >= total;
     const upd = () => {

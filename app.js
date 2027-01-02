@@ -20,7 +20,7 @@ const nice = s => parse(s).toLocaleDateString(undefined, {weekday: 'short', mont
 function fresh() {
   return {v: 1, t: 0, start: ymd(mondayOf(new Date())), days: {}, frozen: [], freezes: 1, best: 0,
     log: [], gestures: 0, g: {}, ms: {}, mt: {}, st: 0, ft: 0, reset: 0, badges: {}, frozenCount: 0, early: 0, late: 0,
-    set: {sound: true, warm: 2, gdur: 60, gcnt: 10, gsrc: 'built', wmin: 2, fmin: 15, autoUp: true, pcat: 'any', plv: 'auto', rmode: 'gesture', rsecs: {gesture: 60, short: 600, long: 1800}, rcnt: {gesture: 10, short: 2, long: 1}}};
+    set: {sound: true, warm: 2, gdur: 60, gcnt: 10, gfrom: 'refs', gdir: '', wmin: 2, fmin: 15, autoUp: true, pcat: 'any', plv: 'auto', rmode: 'gesture', rsecs: {gesture: 60, short: 600, long: 1800}, rcnt: {gesture: 10, short: 2, long: 1}}};
 }
 function norm(p) {
   const f = fresh(); p = Object.assign(f, p || {}); p.set = Object.assign(fresh().set, p.set || {});
@@ -390,15 +390,27 @@ function renderTools() {
   showPrompt();
   seg('g-dur', P.set.gdur, v => { P.set.gdur = +v; save(true); });
   seg('g-cnt', P.set.gcnt, v => { P.set.gcnt = +v; save(true); });
-  seg('g-src', P.set.gsrc, v => { P.set.gsrc = v; save(true); $('g-mine').hidden = v !== 'mine'; });
+  seg('g-src', P.set.gfrom, v => { P.set.gfrom = v; save(true); paintGesture(); });
   seg('f-min', P.set.fmin, v => { P.set.fmin = +v; save(true); });
-  $('g-mine').hidden = P.set.gsrc !== 'mine';
+  paintGesture();
   $('g-filecount').textContent = myPhotos.length ? `${myPhotos.length} photos ready` : '';
 }
+/* The folders to draw gestures from. References calls this again when its pictures change. */
+function paintGesture() {
+  const from = P.set.gfrom, {folders, loading} = Refs.pool(), n = folders[0].n;
+  $('g-mine').hidden = from !== 'mine'; $('g-refs').hidden = from !== 'refs'; $('g-go').disabled = from === 'refs' && !n;
+  if (!folders.some(f => f.dir === P.set.gdir)) { if (!loading) P.set.gdir = ''; }
+  $('g-dirl').hidden = folders.length < 2; $('g-toref').hidden = !!n || loading;
+  $('g-dir').innerHTML = folders.map(f => `<option value="${esc(f.dir)}"${f.dir === P.set.gdir ? ' selected' : ''}>${esc(f.name)} (${f.n})</option>`).join('');
+  $('g-refinfo').textContent = n ? 'Pictures come up in random order, and each one counts as drawn.' : loading ? 'Looking for your references...' : 'There are no reference photos on this device yet. Add some in References, or connect Google Drive there to get the ones you uploaded before.';
+}
+$('g-dir').onchange = e => { P.set.gdir = e.target.value; save(true); };
+$('g-toref').onclick = () => show('refs');
 $('g-files').onchange = e => { myPhotos = [...e.target.files].filter(f => f.type.startsWith('image/')); $('g-filecount').textContent = `${myPhotos.length} photos ready`; };
 $('g-go').onclick = () => {
   const n = P.set.gcnt, secs = P.set.gdur; let items, urls = [];
-  if (P.set.gsrc === 'mine') {
+  if (P.set.gfrom === 'refs') return Refs.gesture(P.set.gdir, n, secs);
+  if (P.set.gfrom === 'mine') {
     if (!myPhotos.length) return toast('Pick some reference photos first');
     const pool = [...myPhotos].sort(() => Math.random() - .5);
     items = Array.from({length: n}, (_, i) => { const u = URL.createObjectURL(pool[i % pool.length]); urls.push(u); return {secs, render: () => `<img src="${u}" alt="Reference pose">`}; });
@@ -408,7 +420,7 @@ $('g-go').onclick = () => {
   runStage({items, label: 'Pose', urls, done: (k, t) => {
     if (k < 1) return;
     P.gestures += k; P.g[DEVICE] = (P.g[DEVICE] || 0) + k;
-    if (t >= 60) logSession({kind: 'gesture', title: `Gesture drawing: ${k} poses`, min: t / 60, life: P.set.gsrc === 'mine'});
+    if (t >= 60) logSession({kind: 'gesture', title: `Gesture drawing: ${k} poses`, min: t / 60, life: P.set.gfrom === 'mine'});
     else { save(); checkBadges(); }
     toast(`${k} gestures done`);
   }});
