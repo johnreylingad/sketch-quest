@@ -101,7 +101,7 @@ const Refs = (() => {
   }
   function setReviewed(ids) { const now = Date.now(); for (const id of ids) { const r = rec(id); r.r = 1; r.t = now; } saveRecs(ids); }
   function setFav(id, on) { const r = rec(id); r.f = on ? 1 : 0; r.ft = Date.now(); saveRecs([id]); }
-  function markDrawn(id) { const r = rec(id), d = dev(); r.c[d] = (r.c[d] || 0) + 1; r.l = Date.now(); saveRecs([id]); }
+  function markDrawn(id, at) { const r = rec(id), d = dev(); r.c[d] = (r.c[d] || 0) + 1; r.l = Math.max(r.l, at); saveRecs([id]); }
 
   /* A picture's record with the counts from before the reset at time `at` taken out. How often it was drawn after
      that isn't known, so a picture drawn since then, on a device that hadn't heard of the reset, counts once. */
@@ -594,7 +594,7 @@ const Refs = (() => {
         <div class="fld">Time per picture<div class="seg" id="su-s">${M.secs.map(x => `<button data-v="${x}">${long(x)}</button>`).join('')}</div></div>
         ${ids.length > 1 ? `<div class="fld">Pictures<div class="seg" id="su-c">${opts.map(x => `<button data-v="${x}">${x}</button>`).join('')}${full ? `<button data-v="all">All ${ids.length}</button>` : ''}</div></div>` : ''}
         <p class="mt">About ${Math.max(1, Math.round(n * s / 60))} minute${Math.round(n * s / 60) > 1 ? 's' : ''} in total.</p>
-        <p class="small mut">A picture counts as drawn when its time is up or you tap Done. Skipped ones don't count.</p></div>`, `${all === undefined ? '<button class="btn" id="su-save">Save as preset</button>' : ''}<button class="btn pri" id="su-go">Start drawing</button>`);
+        <p class="small mut">At the end you tick the pictures you drew. Only those count.</p></div>`, `${all === undefined ? '<button class="btn" id="su-save">Save as preset</button>' : ''}<button class="btn pri" id="su-go">Start drawing</button>`);
       if ($('su-save')) $('su-save').onclick = () => editPreset(null, [[n, s]]);
       seg('su-m', m, v => { P.set.rmode = v; save(true); paint3(); });
       seg('su-s', s, v => { P.set.rsecs[m] = +v; save(true); paint3(); });
@@ -608,19 +608,84 @@ const Refs = (() => {
   function begin(ids, steps, title, back = 'refs') {
     const byId = new Map(files.map(f => [f.id, f])), secsOf = steps.flatMap(([n, s]) => Array(n).fill(s)); ids = ids.filter(id => byId.has(id)); if (!ids.length) return;
     const pick = []; while (pick.length < secsOf.length) pick.push(...shuffle(ids).map(id => byId.get(id))); pick.length = secsOf.length;
-    let gestures = 0;
     selecting = false; sel.clear(); closeSheet();
-    const items = pick.map((f, i) => ({secs: secsOf[i], hold: secsOf[i] >= 300, onDone: () => { markDrawn(f.id); if (secsOf[i] <= 120) gestures++; }, mount: (el, go) => {
+    const items = pick.map((f, i) => ({secs: secsOf[i], hold: secsOf[i] >= 300, id: f.id, name: f.name, mount: (el, go) => {
       el.innerHTML = '<p class="load">Loading picture...</p>'; const img = new Image(); img.alt = 'Reference: ' + f.name;
       paint(img, f, 1600, ok => { if (!el.contains(el.querySelector('.load')) || !ST || ST.items[ST.i] !== items[i]) return; if (!ok) { el.innerHTML = '<p class="load">This picture couldn\'t be loaded. Tap Skip.</p>'; return; } el.innerHTML = ''; el.appendChild(img); go(); });
       const nx = pick[i + 1]; if (nx && nx.link) { const p = new Image(); p.referrerPolicy = 'no-referrer'; p.src = sized(nx, 1600); }
     }}));
-    runStage({items, countDone: true, back, done: (k, t) => {
-      if (k < 1) return toast('Nothing counted this time');
-      if (gestures) { P.gestures += gestures; P.g[DEVICE] = (P.g[DEVICE] || 0) + gestures; }
-      logSession({kind: 'ref', title: `${title}: ${k} picture${k === 1 ? '' : 's'}`, min: t / 60});
-      toast(`${k} picture${k === 1 ? '' : 's'} drawn. ${streak()} day streak!`);
-    }});
+    runStage({items, countDone: true, back, ...confirm({kind: 'ref', title})});
+  }
+
+  /* ---------- which ones did you draw? ----------
+     A session ends with its pictures in a list, ticked when their time ran out or you tapped Done. Only what's ticked when
+     you save counts. Until then the session is kept on this device, so it comes back if the app closes first.
+     A record is {kind, title, life, at, items: [{id: of the reference, name, secs, spent, on}]}. */
+  const PARK = 'sketchquest.confirm';
+  const park = rec => { try { rec ? TEST.ls.setItem(PARK, JSON.stringify(rec)) : TEST.ls.removeItem(PARK); } catch (e) {} };
+  /* Held while a session is running or waiting here, so another open tab doesn't offer the same one. */
+  let letGo = null, turnNo = 0;
+  function hold(then) {
+    const n = ++turnNo, yes = () => then && then();
+    if (letGo) { letGo(); letGo = null; }
+    if (!navigator.locks) return yes();
+    navigator.locks.request(PARK, {ifAvailable: !!then}, l => { if (!l || n !== turnNo) return; yes(); return new Promise(r => letGo = r); }).catch(() => {});
+  }
+  const release = () => { turnNo++; if (letGo) letGo(); letGo = null; };
+  /* The end of a session, for runStage. over() runs when the pictures aren't needed any more. */
+  function confirm(info, over = () => {}) {
+    hold();
+    const enough = x => x.got || x.spent >= Math.min(30, x.secs / 2); // the one you were on when you tapped End, unless it had only just come up
+    const make = l => {
+      const use = l.filter(x => x.left || enough(x));
+      return use.some(enough) ? {...info, at: Date.now(), items: use.map(x => ({id: x.id || '', name: x.name || '', secs: x.secs, spent: Math.round(x.spent), on: !!x.got, pic: x.pic}))} : null;
+    };
+    const bare = rec => rec && {...rec, items: rec.items.map(({pic, ...x}) => x)};
+    return {park: l => park(l && bare(make(l))), done: l => {
+      const rec = make(l); park(bare(rec));
+      if (rec) return openConfirm(rec, () => { release(); over(); });
+      release(); over(); toast('Nothing counted this time');
+    }};
+  }
+  function openConfirm(rec, over) {
+    const L = rec.items, many = L.length > 1, end = () => { park(null); over(); };
+    const on = () => L.filter(x => x.on), old = Date.now() - rec.at > 6e5;
+    sheet(many ? 'Which ones did you draw?' : 'Did you draw this one?', `${old ? `<p class="mut">From your session ${ago(rec.at)}.</p>` : ''}
+      <p>${many ? 'Untick the ones you skipped. Only the ticked ones count as drawn.' : 'It only counts as drawn when it\'s ticked.'}</p>
+      <div class="grid cfgrid">${L.map((x, i) => `<button class="rf" data-i="${i}"><span class="cfpic">${x.id ? '<img alt="">' : x.pic || ''}</span><span class="pick"><svg><use href="#i-check"/></svg></span><span class="cap">${i + 1}. ${esc(x.name || 'Pose')}</span></button>`).join('')}</div>`,
+      `${many ? '<button class="btn" id="cf-all"></button>' : ''}<button class="btn pri" id="cf-ok"></button>`);
+    const tiles = [...$('sh-b').querySelectorAll('.rf')];
+    const mark = () => {
+      const k = on().length;
+      tiles.forEach((b, i) => { b.classList.toggle('sel', L[i].on); b.setAttribute('aria-pressed', L[i].on); });
+      if (many) $('cf-all').textContent = k ? 'Untick all' : 'Tick all';
+      $('cf-ok').textContent = k ? `Save ${k} as drawn` : many ? 'I drew none of them' : 'I didn\'t draw it';
+    };
+    tiles.forEach((b, i) => {
+      const f = L[i].id && files.find(x => x.id === L[i].id); if (f) paint(b.querySelector('img'), f, 400);
+      b.onclick = () => { L[i].on = !L[i].on; mark(); };
+    });
+    if (many) $('cf-all').onclick = () => { const v = !on().length; L.forEach(x => x.on = v); mark(); };
+    $('cf-ok').onclick = () => { onClose = null; count(rec, on()); end(); closeSheet(); };
+    onClose = () => ask('Leave without counting?', 'Nothing from this session will count as drawn, and it won\'t be in your stats.', end, 'Leave', () => openConfirm(rec, over), 'Go back');
+    mark();
+  }
+  function count({kind, title, life, at}, l) {
+    const k = l.length; if (!k) return toast('Nothing counted this time');
+    const ref = kind === 'ref', t = l.reduce((a, x) => a + x.spent, 0), g = ref ? l.filter(x => x.secs <= 120).length : k;
+    l.forEach(x => { if (x.id) markDrawn(x.id, at); });
+    if (g) { P.gestures += g; P.g[DEVICE] = (P.g[DEVICE] || 0) + g; }
+    if (ref || t >= 60) logSession({kind, title: `${title}: ${k} ${ref ? 'picture' : 'pose'}${k === 1 ? '' : 's'}`, min: t / 60, ts: at, ...(ref ? {} : {life: !!life})});
+    else { save(); checkBadges(); }
+    toast(ref ? `${k} picture${k === 1 ? '' : 's'} drawn. ${streak()} day streak!` : `${k} gesture${k === 1 ? '' : 's'} done`);
+  }
+  /* On app open: the session that was still waiting when the app closed. */
+  function resume() {
+    hold(() => {
+      let rec = null; try { rec = JSON.parse(TEST.ls.getItem(PARK)); } catch (e) {}
+      if (!rec || !Array.isArray(rec.items) || !rec.items.length || ST || !$('sheet').hidden) return setTimeout(release);
+      openConfirm(rec, release);
+    });
   }
 
   /* ---------- the page ---------- */
@@ -1065,7 +1130,7 @@ const Refs = (() => {
   $('rf-fdirs').onclick = () => fold('dirs'); $('rf-fpics').onclick = () => fold('pics');
 
   async function start() { // on app open: look for new pictures, take in changes from other devices, then tag
-    await init(); draw();
+    await init(); draw(); resume();
     await refresh(); await syncUps(); await sync();
     findDupes().catch(() => {});
     if (TEST.on) draw(); else analyze(); // tagging that wouldn't be kept only starts from the button
@@ -1074,5 +1139,5 @@ const Refs = (() => {
   /* For the gesture timer: what there is to draw from, everything first and then each folder. */
   const pool = () => ({loading: !listed && !files.length, folders: [{dir: '', name: 'All references', n: files.length}, ...subDirs('').map(([d, l]) => ({dir: d, name: dirName(d), n: l.length}))]});
   const gesture = (d, n, secs) => { const l = files.filter(f => within(f, d)); begin((l.length ? l : files).map(f => f.id), [[n, secs]], 'Gesture references', 'tools'); };
-  return {start, render, pool, gesture, add, sheet, closeSheet, place, resetCounts, sync: async () => { await syncUps(); await sync(); }, _t: {mergeRec, parseFolder, stem}};
+  return {start, render, pool, gesture, confirm, add, sheet, closeSheet, place, resetCounts, sync: async () => { await syncUps(); await sync(); }, _t: {mergeRec, parseFolder, stem}};
 })();

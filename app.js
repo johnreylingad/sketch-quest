@@ -20,7 +20,7 @@ const nice = s => parse(s).toLocaleDateString(undefined, {weekday: 'short', mont
 function fresh() {
   return {v: 1, t: 0, start: ymd(mondayOf(new Date())), days: {}, frozen: [], freezes: 1, best: 0,
     log: [], gestures: 0, g: {}, ms: {}, mt: {}, st: 0, ft: 0, reset: 0, badges: {}, frozenCount: 0, early: 0, late: 0,
-    set: {sound: true, warm: 2, gdur: 60, gcnt: 10, gfrom: 'refs', gdir: '', wmin: 2, fmin: 15, autoUp: true, pcat: 'any', plv: 'auto', rmode: 'gesture', rsecs: {gesture: 60, short: 600, long: 1800}, rcnt: {gesture: 10, short: 2, long: 1}}};
+    set: {sound: true, warm: 2, gdur: 60, gcnt: 10, gfrom: 'refs', gdir: '', wmin: 2, fmin: 15, autoUp: true, pcat: 'any', plv: 'auto', rmode: 'gesture', mhor: false, rsecs: {gesture: 60, short: 600, long: 1800}, rcnt: {gesture: 10, short: 2, long: 1}}};
 }
 function norm(p) {
   const f = fresh(); p = Object.assign(f, p || {}); p.set = Object.assign(fresh().set, p.set || {});
@@ -82,10 +82,10 @@ function checkBadges() {
 
 /* ---------- logging a session ---------- */
 function logSession(e) {
-  const t = today(), now = new Date();
+  const now = new Date(e.ts || Date.now()), t = ymd(now); // a session confirmed later belongs to the day it was drawn
   const counts = e.kind !== 'warmup';
   const before = streak();
-  e.d = t; e.ts = Date.now(); e.min = Math.max(1, Math.round(e.min || 1));
+  e.d = t; e.ts = now.getTime(); e.min = Math.max(1, Math.round(e.min || 1));
   P.log.unshift(e); if (P.log.length > 1500) P.log.length = 1500;
   if (counts) {
     P.days[t] = P.days[t] || {m: 0, n: 0}; P.days[t].m += e.min; P.days[t].n += 1;
@@ -182,7 +182,7 @@ function show(v) {
   if (v === 'session' && !S || v === 'guided' && !Guided.active()) v = 'home';
   if (v === 'stage' && !ST) v = 'tools';
   if (v === 'tools' && !tool) v = 'home';
-  if (view === 'stage' && v !== 'stage') stopStage();
+  if (view === 'stage' && v !== 'stage' && ST) closeStage(); // left with the browser's back button
   view = v;
   document.querySelectorAll('.view').forEach(s => s.classList.toggle('on', s.id === 'v-' + v));
   paintTabs();
@@ -295,9 +295,10 @@ function quitSession() {
 /* ---------- STAGE (gesture timer, warm-up drills) ---------- */
 let ST = null, stTick = null;
 function runStage(cfg) {
-  // cfg: {items:[{secs, render()}], label, done(completedCount, secs)}
-  ST = {...cfg, i: 0, clock: new Clock(), total: new Clock(), completed: 0, paused: false};
-  show('stage'); keepAwake(true); stageItem(); ST.total.start();
+  /* cfg: {items: [{secs, render() or mount(el, go)}], done(seen)}. seen: the items that came up, each with spent (seconds on its
+     clock), got (its time ran out or Done was tapped) and left (you went past it, by Skip too). park(seen) keeps them when the app goes to the background. */
+  ST = {...cfg, i: 0, clock: new Clock(), paused: false};
+  show('stage'); keepAwake(true); stageItem();
   stTick = setInterval(stageUpd, 200);
 }
 function stageItem() {
@@ -307,8 +308,7 @@ function stageItem() {
   st.loading = !!it.mount;
   if (it.mount) {
     // the timer waits until the picture is on screen
-    st.total.pause();
-    it.mount($('st-body'), () => { if (ST !== st || st.items[st.i] !== it || !st.loading) return; st.loading = false; if (!st.paused) { st.clock.start(); st.total.start(); } });
+    it.mount($('st-body'), () => { if (ST !== st || st.items[st.i] !== it || !st.loading) return; st.loading = false; if (!st.paused) { st.clock.start(); } });
   } else ST.clock.start();
   $('st-count').textContent = ST.countDone && innerWidth < 560 ? `${ST.i + 1}/${ST.items.length}` : `${ST.i + 1} of ${ST.items.length}`;
   $('st-pause').textContent = 'Pause'; ST.paused = false;
@@ -328,39 +328,39 @@ function stageUpd() {
 }
 function countItem() {
   if (ST.counted) return;
-  ST.counted = true; ST.completed++;
-  const it = ST.items[ST.i]; if (it.onDone) it.onDone();
+  ST.counted = true; ST.items[ST.i].got = true;
 }
 function stageNext(auto, skipped) {
   if (!ST) return;
   if (!skipped) countItem();
   if (auto) beep(880);
-  if (ST.i + 1 >= ST.items.length) return endStage(true);
+  Object.assign(ST.items[ST.i], {spent: ST.clock.secs, left: true});
+  if (ST.i + 1 >= ST.items.length) return endStage();
   ST.i++; stageItem();
 }
-function stopStage() { clearInterval(stTick); keepAwake(false); if (ST && ST.urls) ST.urls.forEach(u => URL.revokeObjectURL(u)); ST = null; }
-function endStage(finished) {
+function stopStage() { clearInterval(stTick); keepAwake(false); ST = null; }
+const seen = () => { ST.items[ST.i].spent = ST.clock.secs; return ST.items.slice(0, ST.i + 1); };
+function closeStage() { const c = ST, l = seen(); stopStage(); if (c.done) c.done(l); }
+function endStage() {
   if (!ST) return;
-  const c = ST, secs = c.total.secs; c.total.pause();
-  clearInterval(stTick);
-  const done = c.done; const n = c.completed;
-  if (done) done(n, secs);
-  stopStage(); show(c.back || 'tools');
+  const back = ST.back || 'tools'; closeStage(); show(back);
 }
-$('st-quit').onclick = () => endStage(false);
+/* A phone can close the app while it's in the background, so what's been drawn so far is kept until you're back. */
+document.addEventListener('visibilitychange', () => { if (ST && ST.park) ST.park(document.hidden ? seen() : null); });
+$('st-quit').onclick = endStage;
 $('st-next').onclick = () => stageNext(false, !!(ST && ST.countDone));
 $('st-done').onclick = () => stageNext(false);
 $('st-pause').onclick = () => {
   if (!ST) return;
-  if (ST.paused) { if (!ST.loading) { ST.clock.start(); ST.total.start(); } ST.paused = false; $('st-pause').textContent = 'Pause'; }
-  else { ST.clock.pause(); ST.total.pause(); ST.paused = true; $('st-pause').textContent = 'Resume'; }
+  if (ST.paused) { if (!ST.loading) ST.clock.start(); ST.paused = false; $('st-pause').textContent = 'Pause'; }
+  else { ST.clock.pause(); ST.paused = true; $('st-pause').textContent = 'Resume'; }
 };
 document.addEventListener('keydown', e => {
   if (view !== 'stage' || !ST) return;
   if (e.key === ' ') { e.preventDefault(); $('st-pause').click(); }
   if (e.key === 'ArrowRight') $('st-next').click();
-  if (e.key === 'Enter' && ST.countDone && !(e.target && e.target.tagName === 'BUTTON')) stageNext(false);
-  if (e.key === 'Escape') endStage(false);
+  if (e.key === 'Enter' && ST.countDone && !(e.target && e.target.tagName === 'BUTTON')) { e.preventDefault(); stageNext(false); } // or Enter would also press a button in the list that opens at the end
+  if (e.key === 'Escape') endStage();
 });
 
 /* ---------- TOOLS ---------- */
@@ -402,28 +402,22 @@ function paintGesture() {
   if (!folders.some(f => f.dir === P.set.gdir)) { if (!loading) P.set.gdir = ''; }
   $('g-dirl').hidden = folders.length < 2; $('g-toref').hidden = !!n || loading;
   $('g-dir').innerHTML = folders.map(f => `<option value="${esc(f.dir)}"${f.dir === P.set.gdir ? ' selected' : ''}>${esc(f.name)} (${f.n})</option>`).join('');
-  $('g-refinfo').textContent = n ? 'Pictures come up in random order, and each one counts as drawn.' : loading ? 'Looking for your references...' : 'There are no reference photos on this device yet. Add some in References, or connect Google Drive there to get the ones you uploaded before.';
+  $('g-refinfo').textContent = n ? 'Pictures come up in random order. At the end you tick the ones you drew.' : loading ? 'Looking for your references...' : 'There are no reference photos on this device yet. Add some in References, or connect Google Drive there to get the ones you uploaded before.';
 }
 $('g-dir').onchange = e => { P.set.gdir = e.target.value; save(true); };
 $('g-toref').onclick = () => show('refs');
 $('g-files').onchange = e => { myPhotos = [...e.target.files].filter(f => f.type.startsWith('image/')); $('g-filecount').textContent = `${myPhotos.length} photos ready`; };
 $('g-go').onclick = () => {
-  const n = P.set.gcnt, secs = P.set.gdur; let items, urls = [];
+  const n = P.set.gcnt, secs = P.set.gdur, mine = P.set.gfrom === 'mine'; let items; const urls = [];
   if (P.set.gfrom === 'refs') return Refs.gesture(P.set.gdir, n, secs);
-  if (P.set.gfrom === 'mine') {
+  if (mine) {
     if (!myPhotos.length) return toast('Pick some reference photos first');
     const pool = [...myPhotos].sort(() => Math.random() - .5);
-    items = Array.from({length: n}, (_, i) => { const u = URL.createObjectURL(pool[i % pool.length]); urls.push(u); return {secs, render: () => `<img src="${u}" alt="Reference pose">`}; });
+    items = Array.from({length: n}, (_, i) => { const u = URL.createObjectURL(pool[i % pool.length]); urls.push(u); const pic = `<img src="${u}" alt="Reference pose">`; return {secs, pic, render: () => pic}; });
   } else {
-    items = Array.from({length: n}, () => { const p = Poses.makePose(); return {secs, render: () => p.svg}; });
+    items = Array.from({length: n}, () => { const p = Poses.makePose(); return {secs, pic: p.svg, render: () => p.svg}; });
   }
-  runStage({items, label: 'Pose', urls, done: (k, t) => {
-    if (k < 1) return;
-    P.gestures += k; P.g[DEVICE] = (P.g[DEVICE] || 0) + k;
-    if (t >= 60) logSession({kind: 'gesture', title: `Gesture drawing: ${k} poses`, min: t / 60, life: P.set.gfrom === 'mine'});
-    else { save(); checkBadges(); }
-    toast(`${k} gestures done`);
-  }});
+  runStage({items, countDone: true, ...Refs.confirm({kind: 'gesture', title: 'Gesture drawing', life: mine, back: 'tools'}, () => urls.forEach(u => URL.revokeObjectURL(u)))});
 };
 $('f-go').onclick = () => startSession({kind: 'free', title: 'Free practice', how: 'Draw anything you like: something you love, a study, or a page from your sketchbook. It all counts.', min: P.set.fmin});
 
