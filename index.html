@@ -128,7 +128,12 @@
     <label class="fld">Number of poses
      <div class="seg" id="g-cnt"><button data-v="5">5</button><button data-v="10">10</button><button data-v="20">20</button></div></label>
     <label class="fld">Poses from
-     <div class="seg" id="g-src"><button data-v="built">Built-in figures</button><button data-v="mine">My photos</button></div></label>
+     <div class="seg" id="g-src"><button data-v="refs">My references</button><button data-v="mine">Photos on this device</button><button data-v="built">Built-in figures</button></div></label>
+    <div id="g-refs" hidden>
+     <label class="fld" id="g-dirl">Folder <select id="g-dir"></select></label>
+     <p class="mut small mt" id="g-refinfo"></p>
+     <button class="btn" id="g-toref" hidden>Open References</button>
+    </div>
     <div id="g-mine" hidden>
      <p class="mut small">Pick reference photos from your device. They stay on this device and are not uploaded.</p>
      <input type="file" id="g-files" accept="image/*" multiple>
