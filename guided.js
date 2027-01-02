@@ -22,7 +22,7 @@ const Guided = (() => {
         {name: 'Band and contour', pp: [100, 101], do: 'Halve the bottom half to find the lower edge of the label band, and wrap the band around the corner. Then darken the contour.',
           check: 'The outside lines are heaviest, the edges between two visible faces are lighter, and the band is lightest.'}],
       turn: {name: 'Rotation', do: ['Draw the same carton from two other angles, without help. Start each one with its bounding box. Turn it the other way for the first, and lower the eye level for the second.', 'Draw the same carton from three other angles, without help. Start each one with its bounding box. Turn it the other way, then lower the eye level, then show the end with the folded gable almost straight on.']},
-      sliders: {yaw: ['Turn the carton', -80, 80, -35, 1], eye: ['Eye level', 1.4, 4, 3.6, .05]}, extra: overlay},
+      sliders: {yaw: ['Turn the carton', -180, 180, -35, 1], eye: ['Eye level', .2, 5, 3.6, .05]}, extra: overlay},
     {id: 'bedside', title: 'Bedside table', type: 'Product', sub: 'The same skills, plus an open drawer',
       warm: 'Draw loose boxes, then find the center of one face on each with diagonals.',
       steps: [
@@ -37,7 +37,7 @@ const Guided = (() => {
         {name: 'Details and contour', pp: [100, 101], do: 'Add the sides and the inside of the drawer, then the knob. Darken the contour.',
           check: 'You can see into the drawer because the horizon line is above it. The outside lines are heavier than the inside ones.'}],
       turn: {name: 'Rotation', do: ['Draw the same table from two other angles, without help. Start each one with its bounding box. Turn it the other way for the first, and lower the eye level for the second.', 'Draw the same table from three other angles, without help. Start each one with its bounding box. Turn it the other way, then lower the eye level, then draw it almost straight on.']},
-      sliders: {yaw: ['Turn the table', -80, 80, -35, 1], eye: ['Eye level', .7, 2, 1.85, .05]}, extra: overlay},
+      sliders: {yaw: ['Turn the table', -180, 180, -35, 1], eye: ['Eye level', .2, 2.5, 1.85, .05]}, extra: overlay},
     {id: 'room', title: 'Simple room', type: 'Interior', sub: 'One-point perspective, with the bedside table in it',
       warm: 'Draw a horizon line with one vanishing point. Add loose boxes above, on and below the line, all receding to that point.',
       steps: [
@@ -70,14 +70,14 @@ const Guided = (() => {
   function load() {
     try {
       const r = JSON.parse(TEST.ls.getItem(KEYG) || 'null');
-      if (r && Date.now() - r.ts < 12 * 36e5 && (r.id === 'own' || find(r.id)) && TIMES[r.len]) { R = r; clock.acc = (r.secs[part()] || 0) * 1000; }
+      if (r && Date.now() - r.ts < 12 * 36e5 && (r.id === 'own' || find(r.id)) && TIMES[r.len]) { if (r.model && !Shapes.find(r.model.id)) delete r.model; R = r; clock.acc = (r.secs[part()] || 0) * 1000; }
     } catch (e) {}
   }
   function store() {
     stored = Date.now();
     try { if (!R) TEST.ls.removeItem(KEYG); else { R.secs[part()] = clock.secs; R.ts = Date.now(); TEST.ls.setItem(KEYG, JSON.stringify(R)); } } catch (e) {}
   }
-  const X = () => R.id === 'own' ? OWN : find(R.id);
+  const X = () => R.id !== 'own' ? find(R.id) : R.model ? {id: 'own', title: Shapes.find(R.model.id).name} : OWN;
   function parts() {
     const t = TIMES[R.len];
     if (R.id === 'own') return [['warm', 'Warm up', t.warm], ['list', 'Draw', R.len - t.warm], ['save', 'Save', 0]];
@@ -86,8 +86,8 @@ const Guided = (() => {
   }
   const part = () => parts()[R.ph][0];
   const spent = () => { R.secs[part()] = clock.secs; return Object.values(R.secs).reduce((a, b) => a + b, 0); };
-  function start(id) {
-    dropPhoto(); R = {id, len, ph: 0, n: 0, open: {}, secs: {}, sl: {}, ticks: {}, type: 'object', scans: [], ts: 0}; clock = new Clock(); clock.start(); store(); render(); window.scrollTo(0, 0);
+  function start(id, model) {
+    dropPhoto(); R = {id, model, len, ph: 0, n: 0, open: {}, secs: {}, sl: {}, ticks: {}, type: model ? Shapes.find(model.id).type || 'object' : 'object', scans: [], ts: 0}; clock = new Clock(); clock.start(); store(); render(); window.scrollTo(0, 0);
   }
   function move(d) { // to the next or previous part
     const on = clock.running || part() === 'save'; R.secs[part()] = clock.secs;
@@ -141,7 +141,7 @@ const Guided = (() => {
     let fwd = nextPart, back = backPart;
 
     if (me === 'warm') {
-      c.innerHTML = todo('Warm up', R.id === 'own' ? 'Draw loose boxes and ellipses, or whatever your photo needs most.' : x.warm) + pages([14, 16]) + row(false, on);
+      c.innerHTML = todo('Warm up', R.id === 'own' ? 'Draw loose boxes and ellipses, or whatever your ' + (R.model ? 'model' : 'photo') + ' needs most.' : x.warm) + pages([14, 16]) + row(false, on);
     } else if (me === 'build') {
       const N = x.steps.length, n = R.n, cur = x.steps[n - 1], nx = x.steps[n], v = S.cam();
       const close = (nx && nx.close) || (cur && cur.close);
@@ -156,9 +156,10 @@ const Guided = (() => {
       const val = id => R.sl[id] == null ? k[id][3] : R.sl[id], cam = () => S.cam(Object.fromEntries(Object.keys(k).map(id => [id, val(id)])));
       const inner = () => Scenes.svg(S, S.turned(cam()), x.title + ' from the angle you chose');
       c.innerHTML = figs(S, pic('Reference', Scenes.svg(S, S.ref(S.cam()), 'Reference: ' + x.title)), open ? pic('Your angle', inner(), 'gdlive') : `<figure class="gdfig"><figcaption>Your turn</figcaption>${waiting(S)}</figure>`)
-        + (open ? `<div class="gdsl">${Object.keys(k).map(id => `<label>${k[id][0]}<input type="range" data-s="${id}" min="${k[id][1]}" max="${k[id][2]}" step="${k[id][4]}" value="${val(id)}"></label>`).join('')}</div>` + checkBox('Move the sliders to match each angle you drew, then compare the convergence and the proportions.') : todo(t.name, t.do[R.len === 60 ? 1 : 0]) + pages(x.id === 'room' ? [53] : [51, 52]))
+        + (open ? `<div class="gdsl">${Object.keys(k).map(id => `<label>${k[id][0]}<input type="range" data-s="${id}" min="${k[id][1]}" max="${k[id][2]}" step="${k[id][4]}" value="${val(id)}"></label>`).join('')}</div>` + checkBox((k.yaw ? 'Drag the picture or move the sliders' : 'Move the sliders') + ' to match each angle you drew, then compare the convergence and the proportions.') : todo(t.name, t.do[R.len === 60 ? 1 : 0]) + pages(x.id === 'room' ? [53] : [51, 52]))
         + row(true, open ? on : 'Check my drawings');
       c.querySelectorAll('[data-s]').forEach(s => { s.oninput = () => { R.sl[s.dataset.s] = +s.value; c.querySelector('.gdlive .gdzoom').innerHTML = inner(); }; s.onchange = store; });
+      if (open && k.yaw) spin(c.querySelector('.gdlive .gdzoom'), c.querySelector('[data-s=yaw]'));
       fwd = () => { if (open) return move(1); R.open.turn = 1; store(); render(); show1(); };
       back = () => { if (!open) return move(-1); R.open.turn = 0; store(); render(); };
     } else if (me === 'extra') {
@@ -168,32 +169,46 @@ const Guided = (() => {
       fwd = () => { if (!can || open) return move(1); R.open.extra = 1; store(); render(); show1(); };
       back = () => { if (!open) return move(-1); R.open.extra = 0; store(); render(); };
     } else if (me === 'list') {
-      const L = CHECK[R.type], T = R.ticks[R.type] = R.ticks[R.type] || {};
+      const L = CHECK[R.type], say = t => R.model ? t.replace(' when you took the photo', '').replace(/the photo/g, 'the model') : t, T = R.ticks[R.type] = R.ticks[R.type] || {};
       c.innerHTML = `<div class="fld">What are you drawing?<div class="seg" id="gd-type" role="group" aria-label="What are you drawing?"><button data-v="object">A product</button><button data-v="room">A room</button></div></div>
-        ${photo ? `<img class="gdphoto" src="${photo}" alt="Your reference photo">` : ''}
-        <div class="row"><button class="btn" id="gd-photo">${photo ? 'Change photo' : 'Choose a photo'}</button></div><p class="mut small gdnote">The photo stays on this device and isn't uploaded.</p>
-        <ul class="gdcheck">${L.map((l, i) => `<li><label><input type="checkbox" data-i="${i}"${T[i] ? ' checked' : ''}><span><b>${l[0]}</b><small>${l[1]}</small></span></label></li>`).join('')}</ul>` + row(true, on);
+        ${R.model ? '<div id="gd-model"></div>' : `${photo ? `<img class="gdphoto" src="${photo}" alt="Your reference photo">` : ''}
+        <div class="row"><button class="btn" id="gd-photo">${photo ? 'Change photo' : 'Choose a photo'}</button><button class="btn" id="gd-3d">Use a 3D model</button></div><p class="mut small gdnote">The photo stays on this device and isn't uploaded.</p>`}
+        <ul class="gdcheck">${L.map((l, i) => `<li><label><input type="checkbox" data-i="${i}"${T[i] ? ' checked' : ''}><span><b>${l[0]}</b><small>${say(l[1])}</small></span></label></li>`).join('')}</ul>` + row(true, on);
       seg('gd-type', R.type, v => { R.type = v; store(); render(); });
       c.querySelectorAll('[data-i]').forEach(i => i.onchange = () => { T[i.dataset.i] = i.checked; store(); });
-      $('gd-photo').onclick = () => { $('gd-file').value = ''; $('gd-file').click(); };
+      if (R.model) Models.slot($('gd-model'), R.model, v => { R.model = v; store(); render(); });
+      else { $('gd-photo').onclick = () => { $('gd-file').value = ''; $('gd-file').click(); }; $('gd-3d').onclick = () => show('models'); }
     } else {
       const m = Math.max(1, Math.round(spent() / 60));
       c.innerHTML = `<div class="sbox"><h2>Save your work</h2><p class="mut">${x.title}. ${m} minute${m === 1 ? '' : 's'} of drawing.</p>
         <div class="row"><button class="btn pri" id="gd-scan"><svg><use href="#i-cam"/></svg>Scan my drawing</button></div>${R.scans.map(s => `<img class="shot" src="${s.thumb}" alt="Your scan">`).join('')}
         <div class="row"><button class="btn dark" id="gd-next">Finish session</button><button class="btn" id="gd-back">Back</button></div></div>`;
-      const title = R.id === 'own' ? `Own photo: ${R.type === 'room' ? 'room' : 'product'}` : `Guided: ${x.title.toLowerCase()}`;
+      const title = R.model ? `3D model: ${x.title.toLowerCase()}` : R.id === 'own' ? `Own photo: ${R.type === 'room' ? 'room' : 'product'}` : `Guided: ${x.title.toLowerCase()}`;
       $('gd-scan').onclick = () => { const r0 = R; pickScan({kind: 'guided', title, after: r => { if (R !== r0) return; R.scans.push({id: r.id, thumb: r.thumb}); store(); if (view === 'guided') render(); }}); };
       fwd = () => {
-        logSession({kind: 'guided', gid: R.id, title, week: weekNo(), min: m, scans: R.scans.map(s => s.id)});
+        logSession({kind: 'guided', gid: R.id, title, ...(R.model ? {model: R.model.id} : {}), week: weekNo(), min: m, scans: R.scans.map(s => s.id)});
         const s = streak(); stop();
         toast(s > 1 ? `Session saved. ${s} day streak!` : 'Session saved. Your streak has started!');
       };
     }
     $('gd-next').onclick = fwd; $('gd-back').onclick = back;
     $('gd-quit').onclick = () => { if (spent() > 30) ask('End this session?', 'The time so far won\'t be saved.', stop, 'End'); else stop(); };
-    c.querySelectorAll('.gdzoom').forEach(z => z.onclick = () => z.parentNode.classList.toggle('big'));
+    c.querySelectorAll('.gdzoom').forEach(z => z.onclick = () => z.dragged ? z.dragged = false : z.parentNode.classList.toggle('big'));
     c.querySelectorAll('[data-pp]').forEach(p => p.onclick = () => Book.open(+p.dataset.pp));
     if (me !== 'save') timer(PP[R.ph][2] * 60);
+  }
+  /* Drag sideways on the picture to turn the object, all the way around. A tap still enlarges it. */
+  function spin(el, slider) {
+    let from = null;
+    el.classList.add('gdspin');
+    el.onpointerdown = e => { if (e.button) return; el.dragged = false; from = {x: e.clientX, v: +slider.value}; };
+    el.onpointermove = e => {
+      if (!from) return;
+      const dx = e.clientX - from.x;
+      if (!el.dragged) { if (Math.abs(dx) < 6) return; el.dragged = true; el.setPointerCapture(e.pointerId); }
+      slider.value = ((from.v - dx * 360 / Math.min(el.clientWidth * 1.5, 600) + 180) % 360 + 360) % 360 - 180; slider.oninput();
+    };
+    el.onpointerup = el.onpointercancel = () => { if (from && el.dragged) store(); from = null; };
   }
   /* After a reveal, brings the pictures back into view on a small screen. */
   function show1() { const f = document.querySelector('.gdfigs'), last = f && f.lastElementChild; if (!last) return; const r = last.getBoundingClientRect(); if (r.top < 70 || r.bottom > innerHeight - 70) last.scrollIntoView({block: 'start'}); }
@@ -215,5 +230,7 @@ const Guided = (() => {
   document.addEventListener('keydown', e => { if (e.key === 'Escape') document.querySelectorAll('.gdfig.big').forEach(f => f.classList.remove('big')); });
   document.addEventListener('visibilitychange', () => { if (R) store(); if (!document.hidden && awake()) keepAwake(true); });
   load();
-  return {render, awake, homeText};
+  /* Free practice with a 3D model in place of a photo. */
+  const withModel = v => { start('own', v); show('guided'); };
+  return {render, awake, homeText, withModel, busy: () => R ? X().title : '', len: () => len, drawing: () => !!R && R.id === 'own' && R.ph < 2, swap: v => { R.model = v; R.type = Shapes.find(v.id).type || 'object'; store(); show('guided'); }};
 })();

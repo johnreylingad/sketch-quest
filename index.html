@@ -41,6 +41,7 @@
  <a href="#home" data-v="home" class="brand"><svg><use href="#i-pencil"/></svg>Sketch Quest</a>
  <a href="#journey" data-v="journey">Journey</a>
  <a href="#guided" data-v="guided">Guided</a>
+ <a href="#models" data-v="models">Models</a>
  <a href="#tools" data-v="tools">Tools</a>
  <a href="#refs" data-v="refs">References</a>
  <a href="#book" data-v="book">Book</a>
@@ -114,6 +115,19 @@
 <section id="v-guided" class="view">
  <div class="band"><div class="wrap gdwrap" id="gd-body"></div></div>
  <input type="file" id="gd-file" accept="image/*" hidden>
+</section>
+
+<!-- 3D MODELS -->
+<section id="v-models" class="view">
+ <div class="band"><div class="wrap">
+  <h1>Models</h1>
+  <p class="mut mt">3D objects to draw from. Open one and turn it to any angle.</p>
+  <div class="rfstat" id="md-for" hidden><span id="md-fort"></span><button class="btn" id="md-back">Back to exercise</button></div>
+  <input id="md-q" type="search" placeholder="Search names or tags" aria-label="Search models" autocomplete="off">
+  <div class="tchips" id="md-tags" role="group" aria-label="Tags"></div>
+  <p class="mut small" id="md-n" role="status"></p>
+  <div class="grid mdgrid" id="md-grid"></div>
+ </div></div>
 </section>
 
 <!-- TOOLS -->
@@ -421,6 +435,13 @@
  <p class="rdwait" id="br-wait" role="status" hidden>Loading page...</p>
 </div>
 
+<!-- 3D model, fullscreen -->
+<div class="mdview" id="mdview" hidden role="dialog" aria-modal="true" aria-labelledby="mv-t">
+ <div class="shbar"><button class="btn" id="mv-x">Close</button><b id="mv-t"></b><button class="btn pri" id="mv-use"></button></div>
+ <div class="mvstage" id="mv-s" tabindex="0" aria-describedby="mv-h"></div>
+ <p class="mvhint" id="mv-h">Drag sideways to turn it, and up or down to change the eye level</p>
+</div>
+
 <!-- sheet for reference photos: viewer, tag editor, matches, session setup -->
 <div class="sheet" id="sheet" hidden role="dialog" aria-modal="true" aria-labelledby="sh-t">
  <div class="shbar"><b id="sh-t"></b><button class="btn" id="sh-x">Close</button></div>
@@ -447,6 +468,8 @@
 <script src="app.js"></script>
 <script src="book.js"></script>
 <script src="guided-scenes.js"></script>
+<script src="model-shapes.js"></script>
+<script src="models.js"></script>
 <script src="guided.js"></script>
 </body>
 </html>

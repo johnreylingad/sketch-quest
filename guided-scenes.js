@@ -21,7 +21,7 @@ const Scenes = (() => {
      contours when only one of the two can be seen. */
   function solid(faces, o = {}) {
     const edges = new Map(), key = p => p.map(v => v.toFixed(4)).join();
-    return faces.map(({p, t, out}) => {
+    const made = faces.map(({p, t, out}) => {
       let n = [0, 0, 0];
       p.forEach((a, i) => { const b = p[(i + 1) % p.length]; n = [n[0] + (a[1] - b[1]) * (a[2] + b[2]), n[1] + (a[2] - b[2]) * (a[0] + b[0]), n[2] + (a[0] - b[0]) * (a[1] + b[1])]; });
       const l = Math.hypot(...n); n = n.map(v => v / l);
@@ -32,8 +32,10 @@ const Scenes = (() => {
         if (!edges.has(id)) edges.set(id, {planes: [], smooth: o.smooth && o.smooth(a, p[(i + 1) % p.length]), thin: !!o.thin});
         edges.get(id).planes.push(plane); return edges.get(id);
       });
-      return {p, t, plane, e};
+      return {p, t, plane, e, mark: !!o.thin};
     });
+    if (o.round) edges.forEach(e => { if (e.planes.length > 1 && dot(e.planes[0].n, e.planes[1].n) > .8) e.smooth = true; }); // only real corners get a line
+    return made;
   }
   const TONE = {x: .46, z: .2, y: .05};
   function box(x, X, y, Y, z, Z, k = 1) {
@@ -66,12 +68,12 @@ const Scenes = (() => {
     return {n, d, on, front: tree(front), back: tree(back)};
   }
   const line = (a, b, w, col, dash) => `<line x1="${f1(a[0])}" y1="${f1(a[1])}" x2="${f1(b[0])}" y2="${f1(b[1])}" stroke="${col}" stroke-width="${w}" stroke-linecap="round"${dash ? ` stroke-dasharray="${dash}"` : ''}/>`;
-  /* o: {shade: 0 to 1, w: line width, c: contour width} */
+  /* o: {shade: 0 to 1, w: line width, c: contour width, light: direction toward a lamp, instead of each face's own tone} */
   function paint(t, v, o) {
     if (!t) return '';
     const sees = p => dot(p.n, v.eye) - p.d > 1e-9, ahead = dot(t.n, v.eye) - t.d >= 0;
     const own = t.on.filter(q => sees(q.plane)).map(q => {
-      const P = q.p.map(v.pt), g = Math.round(255 - q.t * o.shade * 200), col = `rgb(${g},${g},${Math.max(0, g - 2)})`;
+      const P = q.p.map(v.pt), tone = o.light && !q.mark ? .5 - .5 * dot(q.plane.n, o.light) : q.t, g = Math.round(255 - tone * o.shade * 200), col = `rgb(${g},${g},${Math.max(0, g - 2)})`;
       return `<polygon points="${P.map(p => f1(p[0]) + ',' + f1(p[1])).join(' ')}" fill="${col}" stroke="${col}" stroke-width=".5"/>` + q.e.map((e, i) => {
         if (!e) return '';
         const contour = e.planes.length > 1 && e.planes.some(p => !sees(p));
@@ -120,7 +122,7 @@ const Scenes = (() => {
     const halves = [...cross(front[0], front[1], 0, T), ...cross(front[1], front[2], 0, T), ...cross(front[0], front[1], 1.4, T), ...cross(front[1], front[2], 1.4, T)];
     const levels = [...level(front, 1.4), ...level(front, S), ...level(front, R)];
     const gable = [[[h, 0, 0], [h, T, 0]], [[h, S, h], [h, R, 0]], [[h, S, -h], [h, R, 0]], [[-h, S, h], [-h, R, 0]], [[-h, R, 0], [h, R, 0]], [[-h, S, h], [h, S, h]], [[h, S, h], [h, S, -h]]];
-    return {size: [300, 390], cam: o => camera({x: 0, y: 1.4, z: 0, D: 5.5, F: 445, px: 150, py: 218, w: 300, h: 390, yaw: 35, eye: 3.6, ...o}),
+    return {tree: full, size: [300, 390], cam: o => camera({x: 0, y: 1.4, z: 0, D: 5.5, F: 445, px: 150, py: 218, w: 300, h: 390, yaw: 35, eye: 3.6, ...o}),
       ref: v => paint(full, v, REF), turned: v => horizon(v, false) + cage(v, B) + paint(full, v, FINAL) + name(v),
       steps: [
         v => horizon(v) + cage(v, B, true),
@@ -155,7 +157,7 @@ const Scenes = (() => {
     const mids = [...level(front, .6), [[0, 0, .4], [0, 1.2, .4]], [[X, 0, 0], [X, 1.2, 0]]];
     const reach = [[[X, 1.2, 0], [X, 0, .8]], [[X, 1.2, .4], [X, 1.2, .8]], [[X, 0, .4], [X, 0, .8]], [[X, 0, .8], [X, 1.2, .8]], [[X, .6, 0], [X, .6, .8]]];
     const front2 = [[[-.38, .67, .4], [-.38, .67, .8]], [[.38, .67, .4], [.38, .67, .8]], [[.38, 1.05, .4], [.38, 1.05, .8]], [[-.38, 1.05, .4], [-.38, 1.05, .8]], [[-.38, .67, .8], [.38, .67, .8]], [[.38, .67, .8], [.38, 1.05, .8]], [[.38, 1.05, .8], [-.38, 1.05, .8]], [[-.38, 1.05, .8], [-.38, .67, .8]]];
-    return {size: [300, 390], cam: o => camera({x: 0, y: .6, z: .12, D: 4, F: 590, px: 150, py: 222, w: 300, h: 390, yaw: 35, eye: 1.85, ...o}),
+    return {tree: full, size: [300, 390], cam: o => camera({x: 0, y: .6, z: .12, D: 4, F: 590, px: 150, py: 222, w: 300, h: 390, yaw: 35, eye: 1.85, ...o}),
       ref: v => paint(full, v, REF), turned: v => horizon(v, false) + cage(v, B) + paint(full, v, FINAL) + name(v),
       steps: [
         v => horizon(v) + cage(v, B, true),
@@ -188,7 +190,7 @@ const Scenes = (() => {
     const vp = v => horizon(v) + dotAt([v.vx, v.hy], HOR) + word(v.vx + 7, v.hy + 16, 'VP');
     const rays = v => corners.map(([a]) => line([v.vx, v.hy], v.pt(a), 1, OLD, '4 4')).join('');
     const thin = {shade: 0, w: 1.1, c: 1.1};
-    return {size: [400, 300], close: [262, 181, 96, 72], cam: o => camera({x: 0, y: 1.02, z: 0, D: 4, F: 384, px: 200, py: 150, w: 400, h: 300, yaw: 0, eye: 1.5, side: -.15, ...o}),
+    return {tree: slept, bed, size: [400, 300], close: [262, 181, 96, 72], cam: o => camera({x: 0, y: 1.02, z: 0, D: 4, F: 384, px: 200, py: 150, w: 400, h: 300, yaw: 0, eye: 1.5, side: -.15, ...o}),
       ref: v => paint(full, v, {...REF, w: .8, c: 1.1}), turned: v => paint(full, v, {...FINAL, c: 2}) + vp(v),
       extra: v => paint(slept, v, {...FINAL, c: 2}) + cage(v, [-W, .7, 0, .5, 0, 1]),
       steps: [
@@ -203,5 +205,5 @@ const Scenes = (() => {
 
   /* crop is [x, y, width, height], for a closer look at part of the picture */
   const svg = (S, inner, label, crop) => `<svg viewBox="${(crop || [0, 0, ...S.size]).join(' ')}" role="img" aria-label="${label}">${inner}</svg>`;
-  return {carton, bedside, room, svg};
+  return {carton, bedside, room, svg, kit: {camera, solid, box, decal, tree, paint}};
 })();
