@@ -6,15 +6,33 @@ const Scenes = (() => {
   const sub = (a, b) => [a[0] - b[0], a[1] - b[1], a[2] - b[2]], dot = (a, b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
   const mix = (a, b, t) => a.map((v, i) => v + (b[i] - v) * t);
 
-  /* ---------- camera: always level, so verticals stay vertical ----------
+  /* ---------- level camera, so verticals stay vertical ----------
      (x, y, z) is the point it looks toward and px, py is where that point lands on the page. Changing the eye level or
      stepping sideways moves the vanishing points, and whatever stands at that point stays put. */
   function camera(o) {
     const a = (o.yaw || 0) * Math.PI / 180, s = Math.sin(a), c = Math.cos(a), k = o.F / o.D, side = o.side || 0;
     const eye = [o.x + o.D * s + side * c, o.eye, o.z + o.D * c - side * s];
-    return {eye, hy: o.py - (o.eye - o.y) * k, vx: o.px + side * k, w: o.w, h: o.h,
+    return {eye, hy: o.py - (o.eye - o.y) * k, vx: o.px + side * k, w: o.w, h: o.h, yaw: a, tilt: 0, F: o.F, depth(p) { const d = sub(p, eye); return -d[0] * s - d[2] * c; },
       pt(p) { const d = sub(p, eye), q = o.F / (-d[0] * s - d[2] * c); return [o.px + side * k + (d[0] * c - d[2] * s) * q, o.py - (o.eye - o.y) * k - d[1] * q]; }};
   }
+
+  /* ---------- camera that circles the object, over the top and underneath ----------
+     (x, y, z) is the middle of the turn, R the distance to it, tilt how far up the eye has gone in degrees, and k the
+     pixels per unit at the middle, which stays at px, py. Up to 30 degrees the picture plane stays upright, so this is the
+     level camera above. From there it leans in, and by 70 degrees it faces the object: that's three-point perspective. */
+  const lean = p => { const m = Math.round(p / 180) * 180, d = p - m, x = Math.abs(d), t = Math.min(1, Math.max(0, (x - 30) / 40)); return m + d * t * t * (3 - 2 * t); };
+  function orbit(o) {
+    const rad = Math.PI / 180, a = o.yaw * rad, p = o.tilt * rad, t = lean(o.tilt) * rad, s = Math.sin(a), c = Math.cos(a), S = Math.sin(t), C = Math.cos(t);
+    const eye = [o.x + o.R * s * Math.cos(p), o.y + o.R * Math.sin(p), o.z + o.R * c * Math.cos(p)];
+    const r = [c, 0, -s], u = [-s * S, C, -c * S], f = [-s * C, -S, -c * C], T = sub([o.x, o.y, o.z], eye), F = o.k * dot(T, f), cy = o.py + o.k * dot(T, u);
+    return {eye, r, u, f, w: o.w, h: o.h, yaw: a, tilt: t, F, hy: Math.abs(C) < .01 ? -1e6 : cy - F * S / C, vx: o.px, depth: p => dot(sub(p, eye), f),
+      pt(p) { const d = sub(p, eye), q = F / dot(d, f); return [o.px + dot(d, r) * q, cy - dot(d, u) * q]; }};
+  }
+  /* A camera function for a guided object. With a tilt it circles the object, starting from the same view as without one. */
+  const around = b => {
+    const up = Math.atan2(b.eye - b.y, b.D), cam = (o = {}) => o.tilt == null ? camera({...b, ...o}) : orbit({...b, ...o, R: b.D / Math.cos(up), k: b.F / b.D});
+    cam.tilt = up * 180 / Math.PI; return cam;
+  };
 
   /* ---------- solids ----------
      A face is {p: points, t: tone from 0 to 1, out: a direction it faces}. Edges shared by two faces of one solid are
@@ -68,11 +86,22 @@ const Scenes = (() => {
     return {n, d, on, front: tree(front), back: tree(back)};
   }
   const line = (a, b, w, col, dash) => `<line x1="${f1(a[0])}" y1="${f1(a[1])}" x2="${f1(b[0])}" y2="${f1(b[1])}" stroke="${col}" stroke-width="${w}" stroke-linecap="round"${dash ? ` stroke-dasharray="${dash}"` : ''}/>`;
+  /* Cuts off what's beside or behind the viewer, which can't be projected. */
+  const NEAR = .2;
+  function clip(q, v) {
+    const s = q.p.map(p => v.depth(p) - NEAR); if (s.every(d => d >= 0)) return q;
+    const p = [], e = [];
+    q.p.forEach((a, i) => {
+      const j = (i + 1) % q.p.length, cut = () => mix(a, q.p[j], s[i] / (s[i] - s[j]));
+      if (s[i] >= 0) { p.push(a); e.push(q.e[i]); if (s[j] < 0) { p.push(cut()); e.push(null); } } else if (s[j] >= 0) { p.push(cut()); e.push(q.e[i]); }
+    });
+    return {...q, p, e};
+  }
   /* o: {shade: 0 to 1, w: line width, c: contour width, light: direction toward a lamp, instead of each face's own tone} */
   function paint(t, v, o) {
     if (!t) return '';
     const sees = p => dot(p.n, v.eye) - p.d > 1e-9, ahead = dot(t.n, v.eye) - t.d >= 0;
-    const own = t.on.filter(q => sees(q.plane)).map(q => {
+    const own = t.on.filter(q => sees(q.plane)).map(q => clip(q, v)).filter(q => q.p.length > 2).map(q => {
       const P = q.p.map(v.pt), tone = o.light && !q.mark ? .5 - .5 * dot(q.plane.n, o.light) : q.t, g = Math.round(255 - tone * o.shade * 200), col = `rgb(${g},${g},${Math.max(0, g - 2)})`;
       return `<polygon points="${P.map(p => f1(p[0]) + ',' + f1(p[1])).join(' ')}" fill="${col}" stroke="${col}" stroke-width=".5"/>` + q.e.map((e, i) => {
         if (!e) return '';
@@ -85,7 +114,11 @@ const Scenes = (() => {
   }
 
   /* ---------- construction lines, drawn over the top as if the object were glass ---------- */
-  const seg = (v, L, col, w, dash) => L.map(([a, b]) => line(v.pt(a), v.pt(b), w, col, dash)).join('');
+  const seg = (v, L, col, w, dash) => L.map(([a, b]) => {
+    const s = v.depth(a) - NEAR, t = v.depth(b) - NEAR; if (s < 0 && t < 0) return '';
+    if (s < 0) a = mix(a, b, s / (s - t)); else if (t < 0) b = mix(b, a, t / (t - s));
+    return line(v.pt(a), v.pt(b), w, col, dash);
+  }).join('');
   const fresh = (v, L) => seg(v, L, NEW, 1.7), faint = (v, L) => seg(v, L, OLD, 1);
   function cage(v, [x, X, y, Y, z, Z], now) { // a bounding box you can see through, with the far edges lighter
     const sees = {x: v.eye[0] < x, X: v.eye[0] > X, y: v.eye[1] < y, Y: v.eye[1] > Y, z: v.eye[2] < z, Z: v.eye[2] > Z};
@@ -122,7 +155,7 @@ const Scenes = (() => {
     const halves = [...cross(front[0], front[1], 0, T), ...cross(front[1], front[2], 0, T), ...cross(front[0], front[1], 1.4, T), ...cross(front[1], front[2], 1.4, T)];
     const levels = [...level(front, 1.4), ...level(front, S), ...level(front, R)];
     const gable = [[[h, 0, 0], [h, T, 0]], [[h, S, h], [h, R, 0]], [[h, S, -h], [h, R, 0]], [[-h, S, h], [-h, R, 0]], [[-h, R, 0], [h, R, 0]], [[-h, S, h], [h, S, h]], [[h, S, h], [h, S, -h]]];
-    return {tree: full, size: [300, 390], cam: o => camera({x: 0, y: 1.4, z: 0, D: 5.5, F: 445, px: 150, py: 218, w: 300, h: 390, yaw: 35, eye: 3.6, ...o}),
+    return {tree: full, size: [300, 390], cam: around({x: 0, y: 1.4, z: 0, D: 5.5, F: 445, px: 150, py: 218, w: 300, h: 390, yaw: 35, eye: 3.6}),
       ref: v => paint(full, v, REF), turned: v => horizon(v, false) + cage(v, B) + paint(full, v, FINAL) + name(v),
       steps: [
         v => horizon(v) + cage(v, B, true),
@@ -157,7 +190,7 @@ const Scenes = (() => {
     const mids = [...level(front, .6), [[0, 0, .4], [0, 1.2, .4]], [[X, 0, 0], [X, 1.2, 0]]];
     const reach = [[[X, 1.2, 0], [X, 0, .8]], [[X, 1.2, .4], [X, 1.2, .8]], [[X, 0, .4], [X, 0, .8]], [[X, 0, .8], [X, 1.2, .8]], [[X, .6, 0], [X, .6, .8]]];
     const front2 = [[[-.38, .67, .4], [-.38, .67, .8]], [[.38, .67, .4], [.38, .67, .8]], [[.38, 1.05, .4], [.38, 1.05, .8]], [[-.38, 1.05, .4], [-.38, 1.05, .8]], [[-.38, .67, .8], [.38, .67, .8]], [[.38, .67, .8], [.38, 1.05, .8]], [[.38, 1.05, .8], [-.38, 1.05, .8]], [[-.38, 1.05, .8], [-.38, .67, .8]]];
-    return {tree: full, size: [300, 390], cam: o => camera({x: 0, y: .6, z: .12, D: 4, F: 590, px: 150, py: 222, w: 300, h: 390, yaw: 35, eye: 1.85, ...o}),
+    return {tree: full, size: [300, 390], cam: around({x: 0, y: .6, z: .12, D: 4, F: 590, px: 150, py: 222, w: 300, h: 390, yaw: 35, eye: 1.85}),
       ref: v => paint(full, v, REF), turned: v => horizon(v, false) + cage(v, B) + paint(full, v, FINAL) + name(v),
       steps: [
         v => horizon(v) + cage(v, B, true),
@@ -205,5 +238,5 @@ const Scenes = (() => {
 
   /* crop is [x, y, width, height], for a closer look at part of the picture */
   const svg = (S, inner, label, crop) => `<svg viewBox="${(crop || [0, 0, ...S.size]).join(' ')}" role="img" aria-label="${label}">${inner}</svg>`;
-  return {carton, bedside, room, svg, kit: {camera, solid, box, decal, tree, paint}};
+  return {carton, bedside, room, svg, kit: {camera, orbit, around, solid, box, decal, tree, paint, table, line, seg, fresh, faint, cage, horizon, name, word, dotAt, cross, level, LINES, FINAL, REF, NEW, OLD, HOR}};
 })();

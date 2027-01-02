@@ -1,6 +1,6 @@
 # Sketch Quest
 
-A daily drawing practice app with streaks, a 36-week journey (with an architecture track), a gesture timer, badges, and a scanner that saves your drawings to Google Drive.
+A drawing practice app built around guided sessions, with streaks, badges, 3D models to draw from, a gesture timer, and a scanner that saves your drawings to Google Drive.
 
 - App: https://johnreylingad.github.io/sketch-quest/
 - Works on PC and phone. On a phone, open it in the browser and choose **Add to Home Screen** to install it like an app.
@@ -9,13 +9,21 @@ Plain HTML and JavaScript with no build step. Progress is saved in the browser, 
 
 ## What's in it
 
-- **Home:** your streak, this week's plan, and a guided session: a 2 minute warm-up, today's exercise with a timer, then a scan of your drawing.
+The app has three tabs, and Settings is the gear icon. On a phone the tabs are at the bottom of the screen.
+
+- **Draw:** your next guided session, your streak and your stage. Below it are quick options (free practice, gesture timer, random prompt and your own photo) and the list of all sessions. Every session is open, and the app suggests the next one.
+- **Library:** Models, References and Book.
+- **My work:** Gallery, Stats and Badges.
+
+In more detail:
+
 - **Streaks:** draw on any day to keep the streak going. You start with 1 streak freeze and earn another every 7 days in a row (you can hold up to 2). A freeze is used automatically when you miss a day.
-- **Journey:** 36 weeks in 3 grades. Grade 1 covers lines, shapes and forms. Grade 2 covers perspective, light and shading. Grade 3 covers gesture, figures, people and places. Tuesdays and Fridays are architecture days: line weight, hatching, plans and sections, building perspective, entourage, axonometrics and urban sketching.
-- **What should I draw?:** about 210 random prompts for objects, scenes and buildings, rated from 1 to 5 stars, each with a twist ("from below", "in 2-point perspective", "with cast shadows"). "For my week" picks a difficulty that matches your grade.
-- **Guided:** constructive drawing exercises for product sketching and interior perspective, in 30 minutes or an hour. Draw each step on paper, reveal it to check yourself, then draw the same thing from other angles and match them by turning the object through a full 360° and changing the eye level. The first three are a milk carton, a bedside table with an open drawer, and a one-point room. **Your own photo** is free practice with a checklist. Page links open your own copy of *How to Draw* from the Book page. A session in progress is kept for 12 hours on the device.
-- **Models:** a library of 3D objects to draw from, searchable by name or tag. Open one fullscreen and drag to turn it through 360° or change the eye level. **Use in exercise** makes that view the reference for free practice, a checklist session or any exercise in the journey, and the session counts toward your streak. To add an object, add one entry to `LIST` in `model-shapes.js`.
-- **Tools:** a gesture timer with built-in mannequin poses or your own reference photos, warm-up drills, and a free practice timer.
+- **Guided sessions:** constructive drawing for product sketching and interior perspective, in 30 minutes or an hour. Draw each step on paper, reveal it to check yourself, then draw the same thing from other angles and match them by turning and tilting the object through a full 360°. There are six: milk carton, bedside table, one-point room, armchair, mug and a living room corner in two-point perspective. They belong to four stages: boxes, ellipses, rooms and curved forms (no sessions yet). Page links open your own copy of *How to Draw* from the Book page. A session in progress is kept for 12 hours on the device.
+- **Warm-ups:** each guided session starts with drills that prepare you for that object. When you save, you can mark what slipped, and the next warm-up starts with a drill for it.
+- **Your own photo:** free practice with a product or room checklist instead of steps.
+- **Models:** a library of 3D objects to draw from, searchable by name or tag. Open one fullscreen and drag in any direction to turn it, also from straight above, below or upside down. At steep angles the verticals converge, which is three-point perspective. **Use in exercise** makes that view the reference for free practice or a checklist session, and the session counts toward your streak. To add an object, add one entry to `LIST` in `model-shapes.js`.
+- **Random prompt:** about 210 objects, scenes and buildings, rated from 1 to 5 stars, each with a twist ("from below", "in 2-point perspective", "with cast shadows"). "For my level" gets harder as you finish guided sessions.
+- **Gesture timer:** built-in mannequin poses or your own photos.
 - **References:** your own reference photos, uploaded in the app or read from a shared Google Drive folder. The app suggests tags for each picture, you fix them, and then you filter by tag and start a gesture (30s to 2 min), short (5 to 15 min) or long (30 min or more) session in random order. Each picture keeps count of how many times you've drawn it.
 - **Presets:** on References, tap a preset to start a whole session with the pictures showing, like ten 30 second poses or a half-hour class that goes from 30 seconds up to 10 minutes. Make your own with **New preset**, with or without fixed filters. Your presets sync between devices.
 - **Test mode:** turn it on in Settings to try any feature without it counting. Nothing you do is saved, and Google Drive is paused. **Leave** in the yellow bar brings everything back as it was.

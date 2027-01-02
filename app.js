@@ -1,11 +1,9 @@
-/* Sketch Quest: daily drawing practice with streaks, a 36-week journey and scans to Google Drive. */
+/* Sketch Quest: daily drawing practice built around guided sessions, with streaks and scans to Google Drive. */
 'use strict';
 const $ = id => document.getElementById(id);
 const esc = s => String(s == null ? '' : s).replace(/[&<>"']/g, c => ({'&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'}[c]));
 const KEY = 'sketchquest.v1';
 const DAYN = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
-// which exercise each weekday uses: [track, index]
-const DAYPLAN = [['main', 0], ['arch', 0], ['main', 1], ['main', 2], ['arch', 1], ['main', 3], ['main', 4]];
 
 /* ---------- dates ---------- */
 const pad = n => String(n).padStart(2, '0');
@@ -63,30 +61,22 @@ function streak() {
   return n;
 }
 
-/* ---------- journey ---------- */
+/* The week since you started, 1 to 36. It's only part of the file names on Google Drive now, where older copies of the app
+   expect it. The journey itself is gone, but P keeps its milestones and start date, because other devices still sync them. */
 function weekNo() { return Math.max(1, Math.min(36, Math.floor(daysBetween(P.start, today()) / 7) + 1)); }
-function rawWeek() { return Math.floor(daysBetween(P.start, today()) / 7) + 1; }
-const gradeOf = w => GRADES[Math.min(2, Math.floor((w - 1) / 12))];
-function task(w, di) {
-  const W = WEEKS[w - 1], [tr, i] = DAYPLAN[di];
-  const e = tr === 'arch' ? W.ar[i] : W.ex[i];
-  return {kind: tr, week: w, day: di, title: e[0], how: e[1], min: e[2]};
-}
-const todayTask = () => task(weekNo(), dayIdx(new Date()));
 
 /* ---------- stats + badges ---------- */
 function stats() {
   const L = P.log.filter(l => l.kind !== 'warmup');
   return {sessions: L.length, minutes: P.log.reduce((s, l) => s + (l.min || 0), 0), best: Math.max(P.best, streak()), streak: streak(),
-    gestures: P.gestures, scans: scanCount, arch: L.filter(l => l.kind === 'arch').length,
+    gestures: P.gestures, scans: scanCount, guided: L.filter(l => l.kind === 'guided' && l.gid !== 'own').length,
     life: L.filter(l => l.life).length, liveBuildings: L.filter(l => l.bldg).length,
-    milestones: Object.keys(P.ms).length,
     prompts: L.filter(l => l.kind === 'prompt').length, promptMax: Math.max(0, ...L.filter(l => l.kind === 'prompt').map(l => l.level || 0)),
-    promptCatMin: Math.min(...['object', 'scene', 'building'].map(c => L.filter(l => l.kind === 'prompt' && l.cat === c).length)), week: rawWeek(), early: P.early, late: P.late, frozen: P.frozenCount};
+    promptCatMin: Math.min(...['object', 'scene', 'building'].map(c => L.filter(l => l.kind === 'prompt' && l.cat === c).length)), early: P.early, late: P.late, frozen: P.frozenCount};
 }
 function checkBadges() {
   const s = stats(); const got = [];
-  BADGES.forEach(b => { if (!P.badges[b.id] && b.test(s)) { P.badges[b.id] = today(); got.push(b.name); } });
+  BADGES.forEach(b => { if (!b.old && !P.badges[b.id] && b.test(s)) { P.badges[b.id] = today(); got.push(b.name); } });
   if (got.length) { save(); setTimeout(() => toast('Badge earned: ' + got.join(', ')), 900); }
 }
 
@@ -175,73 +165,56 @@ async function refreshScanCount() { try { scanCount = (await DB.all()).length; }
 
 /* ---------- routing ---------- */
 let view = 'home';
-const MAIN = ['home', 'journey', 'guided', 'models', 'tools', 'refs', 'book', 'gallery', 'badges', 'stats', 'settings'];
+const MAIN = ['home', 'guided', 'models', 'refs', 'book', 'gallery', 'stats', 'badges', 'settings'];
+/* The three tabs. Library and My work have pages of their own, and each tab opens the page you used last. */
+const TABS = {draw: ['home', 'guided', 'session', 'tools', 'stage'], library: ['models', 'refs', 'book'], work: ['gallery', 'stats', 'badges']};
+const PAGES = {models: 'Models', refs: 'References', book: 'Book', gallery: 'Gallery', stats: 'Stats', badges: 'Badges'};
+const lastPage = {draw: 'home', library: 'models', work: 'gallery'};
+function paintTabs() {
+  const tab = Object.keys(TABS).find(t => TABS[t].includes(view)), sub = $('sub');
+  if (tab && tab !== 'draw') lastPage[tab] = view;
+  document.querySelectorAll('[data-tab]').forEach(a => { const on = a.dataset.tab === (tab || view); a.classList.toggle('on', on); if (on) a.setAttribute('aria-current', 'true'); else a.removeAttribute('aria-current'); });
+  sub.hidden = !tab || tab === 'draw'; if (sub.hidden) return;
+  sub.innerHTML = TABS[tab].map(v => `<a href="#${v}"${v === view ? ' class="on" aria-current="page"' : ''}>${PAGES[v]}</a>`).join('');
+  sub.querySelectorAll('a').forEach(a => a.onclick = e => { e.preventDefault(); show(a.hash.slice(1)); });
+}
 function show(v) {
-  if (v === 'session' && !S) v = 'home';
+  if (v === 'session' && !S || v === 'guided' && !Guided.active()) v = 'home';
   if (v === 'stage' && !ST) v = 'tools';
+  if (v === 'tools' && !tool) v = 'home';
   if (view === 'stage' && v !== 'stage') stopStage();
   view = v;
   document.querySelectorAll('.view').forEach(s => s.classList.toggle('on', s.id === 'v-' + v));
-  document.querySelectorAll('.nav a').forEach(a => a.classList.toggle('on', a.dataset.v === v));
-  const on = document.querySelector('.nav a.on'); if (on) { const n = on.parentNode; n.scrollLeft = on.offsetLeft - (n.clientWidth - on.offsetWidth) / 2; }
+  paintTabs();
   if (location.hash.slice(1) !== v && MAIN.includes(v)) history.replaceState(null, '', '#' + v);
   window.scrollTo(0, 0);
-  ({home: renderHome, journey: renderJourney, guided: () => Guided.render(), models: () => Models.render(), tools: renderTools, refs: () => Refs.render(), book: () => Book.render(), gallery: () => { renderGallery(); pullScans(); }, badges: renderBadges, stats: renderStats, settings: renderSettings, session: renderSession}[v] || (() => {}))();
+  ({home: renderHome, guided: () => Guided.render(), models: () => Models.render(), tools: renderTools, refs: () => Refs.render(), book: () => Book.render(), gallery: () => { renderGallery(); pullScans(); }, badges: renderBadges, stats: renderStats, settings: renderSettings, session: renderSession}[v] || (() => {}))();
 }
-window.addEventListener('hashchange', () => { const v = location.hash.slice(1); if (MAIN.includes(v) && v !== view) show(v); });
+window.addEventListener('hashchange', () => { const v = location.hash.slice(1); if (MAIN.includes(v) ? v !== view : view !== 'home' && v) show(MAIN.includes(v) ? v : 'home'); });
 
 /* ---------- HOME ---------- */
 function greet() { const h = new Date().getHours(); return h < 12 ? 'Good morning' : h < 18 ? 'Good afternoon' : 'Good evening'; }
-async function renderHome() {
+function renderHome() {
   applyFreezes();
-  const s = streak(), w = weekNo(), G = gradeOf(w), did = !!P.days[today()];
+  const s = streak(), did = !!P.days[today()];
   $('h-streak').textContent = s;
-  $('h-streaklbl').textContent = 'day streak';
   $('streakbox').classList.toggle('cold', s === 0);
-  $('h-greet').textContent = did ? 'Nice work today' : s ? greet() + '. Keep it going' : greet() + '. Let\'s draw';
-  $('h-sub').textContent = `Week ${w} of 36. ${G.name}: ${G.sub}.`;
-  $('h-best').textContent = Math.max(P.best, s); $('h-frz').textContent = P.freezes; $('h-frzl').textContent = P.freezes === 1 ? 'streak freeze' : 'streak freezes';
-  const ns = stats().sessions; $('h-sess').textContent = ns; $('h-sessl').textContent = ns === 1 ? 'session' : 'sessions';
-  // week dots
+  $('h-greet').textContent = did ? 'Nice work today' : greet();
   const mon = mondayOf(new Date());
   $('h-weekdots').innerHTML = DAYN.map((n, i) => {
     const d = ymd(addDays(mon, i)); const c = P.days[d] ? 'done' : P.frozen.includes(d) ? 'frz' : '';
     return `<div class="wd ${c} ${d === today() ? 'today' : ''}" title="${nice(d)}"><i>${c === 'done' ? '<svg><use href="#i-check"/></svg>' : c === 'frz' ? '<svg><use href="#i-snow"/></svg>' : ''}</i>${n}</div>`;
   }).join('');
-  // CTA
-  const T = todayTask();
-  $('h-start').classList.toggle('done', did);
-  $('h-starttitle').textContent = did ? 'Done for today. Go again?' : 'Start today\'s practice';
-  $('h-startsub').textContent = `${T.kind === 'arch' ? 'Architecture: ' : ''}${T.title}. About ${T.min + (P.set.warm || 0)} minutes.`;
-  $('h-guidedsub').textContent = Guided.homeText();
-  // this week's plan
-  const W = WEEKS[w - 1];
-  $('h-wktitle').textContent = `Week ${w}: ${W.t}`;
-  $('h-wkfocus').textContent = W.f;
-  $('h-plan').innerHTML = DAYN.map((n, i) => {
-    const t = task(w, i), d = ymd(addDays(mon, i));
-    const done = P.log.some(l => l.d === d && l.title === t.title);
-    return `<li class="${d === today() ? 'today' : ''}"><span class="d">${n}</span>
-      <button class="t" data-day="${i}" style="text-align:left;min-height:44px">${esc(t.title)}${t.kind === 'arch' ? '<span class="tag arch">Architecture</span>' : ''}<small>${t.min} min</small></button>
-      ${done ? '<span class="ok" aria-label="Done"><svg><use href="#i-check"/></svg></span>' : '<span></span>'}</li>`;
-  }).join('');
-  $('h-plan').querySelectorAll('button[data-day]').forEach(b => b.onclick = () => startSession(task(w, +b.dataset.day)));
-  // recent scans
-  try {
-    const all = (await DB.all()).slice(0, 12);
-    $('h-recentband').hidden = !all.length;
-    $('h-recent').innerHTML = all.map(r => `<img src="${r.thumb}" alt="${esc(r.title)}" data-id="${esc(r.id)}">`).join('');
-    $('h-recent').querySelectorAll('img').forEach(i => i.onclick = () => openViewer(i.dataset.id));
-  } catch (e) { $('h-recentband').hidden = true; }
+  $('h-busy').hidden = !S; if (S) $('h-busyt').textContent = `In progress: ${S.task.title}`;
+  Guided.home();
 }
-$('h-start').onclick = () => startSession(todayTask());
-$('h-guided').onclick = () => show('guided');
-$('h-gesture').onclick = () => show('tools');
-$('h-prompt').onclick = () => { curPrompt = rollPrompt(P.set.pcat, P.set.plv, weekNo()); show('tools'); };
-$('h-scan').onclick = () => pickScan({kind: 'free', title: ''});
+$('h-back').onclick = () => show('session');
+document.querySelectorAll('[data-tool]').forEach(b => b.onclick = () => openTool(b.dataset.tool));
+$('h-own').onclick = () => Guided.own();
 
 /* ---------- SESSION ---------- */
 let S = null, sTick = null;
+function dropSession() { clearInterval(sTick); S = null; }
 function startSession(t, model) { // model: a view from the 3D library to draw from
   S = {task: t, model, step: P.set.warm > 0 ? 'warm' : 'ex', warm: WARMUPS[Math.floor(Math.random() * WARMUPS.length)],
     wc: new Clock(), ec: new Clock(), life: false, bldg: false, scans: []};
@@ -254,7 +227,7 @@ function renderSession() {
   $('s-steps').querySelectorAll('span').forEach((s, j) => { s.className = j < i ? 'done' : j === i ? 'on' : ''; });
   $('s-steps').children[0].hidden = !(P.set.warm > 0) && S.step !== 'warm';
   const T = S.task, b = $('s-body');
-  const tag = T.kind === 'prompt' ? `<span class="stars">${starTxt(T.level)}</span> <span class="tag">${esc(PROMPTS[T.cat].name)}</span>` : T.kind === 'arch' ? '<span class="tag arch">Architecture</span>' : T.kind === 'free' ? '<span class="tag">Free practice</span>' : `<span class="tag">Week ${T.week}</span>`;
+  const tag = T.kind === 'prompt' ? `<span class="stars">${starTxt(T.level)}</span> <span class="tag">${esc(PROMPTS[T.cat].name)}</span>` : '<span class="tag">Free practice</span>';
   if (S.step === 'warm') {
     const total = (P.set.warm || 2) * 60;
     b.innerHTML = `<div class="sbox"><p class="mut">Warm-up, ${P.set.warm} minutes</p><h2>${esc(S.warm[0])}</h2><p class="how">${esc(S.warm[1])}</p>
@@ -273,10 +246,8 @@ function renderSession() {
   } else if (S.step === 'ex') {
     const total = T.min * 60;
     b.innerHTML = `<div class="sbox"><p class="mut">${tag}</p><h2>${esc(T.title)}</h2><p class="how">${esc(T.how)}</p>
-      ${T.week && T.kind !== 'prompt' ? `<p class="tip"><b>This week:</b> ${esc(WEEKS[T.week - 1].f)}</p>` : ''}
       <div class="clock" id="s-clock">${mmss(total)}</div><div class="ring"><i id="s-ring"></i></div>
-      <div class="row"><button class="btn pri" id="s-go">Start timer</button><button class="btn dark" id="s-done">I'm done</button>${T.kind === 'prompt' ? '<button class="btn" id="s-reroll">Different prompt</button>' : ''}<button class="btn" id="s-swap">Pick another exercise</button><button class="btn" id="s-quit">Cancel</button></div>
-      <div id="s-pick" hidden></div>
+      <div class="row"><button class="btn pri" id="s-go">Start timer</button><button class="btn dark" id="s-done">I'm done</button>${T.kind === 'prompt' ? '<button class="btn" id="s-reroll">Different prompt</button>' : ''}<button class="btn" id="s-quit">Cancel</button></div>
       <div id="s-model"></div></div>`;
     Models.slot($('s-model'), S.model, v => { S.model = v; renderSession(); });
     let rang = false;
@@ -291,15 +262,7 @@ function renderSession() {
     if (S.ec.running) $('s-go').textContent = 'Pause'; else if (S.ec.secs > 0) $('s-go').textContent = 'Resume';
     $('s-done').onclick = () => { S.ec.pause(); keepAwake(false); S.step = 'save'; renderSession(); };
     $('s-quit').onclick = quitSession;
-    $('s-swap').hidden = T.kind === 'prompt';
-    $('s-swap').onclick = () => {
-      const p = $('s-pick'); p.hidden = !p.hidden; if (p.hidden) return;
-      const w = T.week || weekNo();
-      const opts = [...WEEKS[w - 1].ex.map((e, i) => ({kind: 'main', i, e})), ...WEEKS[w - 1].ar.map((e, i) => ({kind: 'arch', i, e}))];
-      p.innerHTML = `<div class="choose">${opts.map((o, k) => `<button data-k="${k}" aria-pressed="${o.e[0] === T.title}">${esc(o.e[0])}${o.kind === 'arch' ? '<span class="tag arch">Architecture</span>' : ''}<br><small class="mut">${o.e[2]} min</small></button>`).join('')}</div>`;
-      p.querySelectorAll('button').forEach(x => x.onclick = () => { const o = opts[+x.dataset.k]; S.task = {kind: o.kind, week: w, title: o.e[0], how: o.e[1], min: o.e[2]}; renderSession(); });
-    };
-    if ($('s-reroll')) $('s-reroll').onclick = () => { curPrompt = rollPrompt(T.cat, T.level, weekNo()); S.task = promptTask(curPrompt); renderSession(); };
+    if ($('s-reroll')) $('s-reroll').onclick = () => { curPrompt = rollPrompt(T.cat, T.level); S.task = promptTask(curPrompt); renderSession(); };
     upd(); sTick = setInterval(upd, 250);
   } else {
     const mins = Math.max(1, Math.round((S.wc.secs + S.ec.secs) / 60));
@@ -307,7 +270,7 @@ function renderSession() {
       <div class="row"><button class="btn pri" id="s-scan"><svg><use href="#i-cam"/></svg>Scan my drawing</button></div>
       <div id="s-shots"></div>
       <label class="tog mt"><input type="checkbox" id="s-life" ${S.life ? 'checked' : ''}> I drew this from life</label>
-      ${T.kind === 'arch' ? `<label class="tog"><input type="checkbox" id="s-bldg" ${S.bldg ? 'checked' : ''}> It was a real building</label>` : ''}
+      ${T.cat === 'building' ? `<label class="tog"><input type="checkbox" id="s-bldg" ${S.bldg ? 'checked' : ''}> It was a real building</label>` : ''}
       <div class="row"><button class="btn dark" id="s-finish">Finish session</button><button class="btn" id="s-back">Back to the timer</button></div></div>`;
     $('s-shots').innerHTML = S.scans.map(r => `<img class="shot" src="${r.thumb}" alt="Your scan">`).join('');
     $('s-life').onchange = e => S.life = e.target.checked;
@@ -325,7 +288,7 @@ function renderSession() {
 }
 function quitSession() {
   const used = S && (S.wc.secs + S.ec.secs) > 30;
-  const go = () => { clearInterval(sTick); S = null; keepAwake(false); show('home'); };
+  const go = () => { dropSession(); keepAwake(false); show('home'); };
   if (used) ask('Leave this session?', 'The time so far won\'t be saved.', go, 'Leave'); else go();
 }
 
@@ -401,7 +364,9 @@ document.addEventListener('keydown', e => {
 });
 
 /* ---------- TOOLS ---------- */
-let myPhotos = [], curPrompt = null;
+let myPhotos = [], curPrompt = null, tool = ''; // tool: the one that's open, prompt, gesture or free
+function openTool(t) { tool = t; if (t === 'prompt') curPrompt = rollPrompt(P.set.pcat, P.set.plv, Guided.count()); show('tools'); }
+$('tl-back').onclick = () => show('home');
 const starTxt = n => '★'.repeat(n) + '<span class="off">' + '★'.repeat(5 - n) + '</span>';
 function showPrompt() {
   const p = curPrompt; $('pr-box').hidden = !p; $('pr-go').hidden = !p;
@@ -416,16 +381,16 @@ function promptTask(p) {
     title: p.subject.charAt(0).toUpperCase() + p.subject.slice(1) + ', ' + p.twist,
     how: `Draw ${p.subject} ${p.twist}. Start with the big simple shapes, then the main proportions, then details. ` + ['Keep it loose.', 'Draw what you see, not what you know.', 'Look more than you draw.', 'Box it in first.', 'Commit to your lines.'][p.level - 1]};
 }
-$('pr-roll').onclick = () => { curPrompt = rollPrompt(P.set.pcat, P.set.plv, weekNo()); showPrompt(); };
+$('pr-roll').onclick = () => { curPrompt = rollPrompt(P.set.pcat, P.set.plv, Guided.count()); showPrompt(); };
 $('pr-go').onclick = () => { if (curPrompt) startSession(promptTask(curPrompt)); };
 function renderTools() {
+  document.querySelectorAll('#v-tools .card').forEach(c => c.hidden = c.id !== 'tl-' + tool);
   seg('pr-cat', P.set.pcat, v => { P.set.pcat = v; save(true); });
   seg('pr-lv', P.set.plv, v => { P.set.plv = v; save(true); });
   showPrompt();
   seg('g-dur', P.set.gdur, v => { P.set.gdur = +v; save(true); });
   seg('g-cnt', P.set.gcnt, v => { P.set.gcnt = +v; save(true); });
   seg('g-src', P.set.gsrc, v => { P.set.gsrc = v; save(true); $('g-mine').hidden = v !== 'mine'; });
-  seg('w-min', P.set.wmin, v => { P.set.wmin = +v; save(true); });
   seg('f-min', P.set.fmin, v => { P.set.fmin = +v; save(true); });
   $('g-mine').hidden = P.set.gsrc !== 'mine';
   $('g-filecount').textContent = myPhotos.length ? `${myPhotos.length} photos ready` : '';
@@ -448,12 +413,6 @@ $('g-go').onclick = () => {
     toast(`${k} gestures done`);
   }});
 };
-$('w-go').onclick = () => {
-  const total = P.set.wmin * 60, per = total <= 120 ? 30 : 60, n = Math.round(total / per);
-  const pool = [...WARMUPS].sort(() => Math.random() - .5);
-  const items = Array.from({length: n}, (_, i) => { const w = pool[i % pool.length]; return {secs: per, render: () => `<div class="drill"><h2>${esc(w[0])}</h2><p>${esc(w[1])}</p></div>`}; });
-  runStage({items, label: 'Drill', done: (k, t) => { if (t > 30) { logSession({kind: 'warmup', title: 'Warm-up drills', min: t / 60}); toast('Warm-up done. Now pick an exercise!'); } }});
-};
 $('f-go').onclick = () => startSession({kind: 'free', title: 'Free practice', how: 'Draw anything you like: something you love, a study, or a page from your sketchbook. It all counts.', min: P.set.fmin});
 
 /* ---------- SCANS + GALLERY ---------- */
@@ -471,7 +430,7 @@ $('sc-file').onchange = async e => {
   scanCount++; checkBadges();
   toast('Scan saved');
   if (ctx.after) ctx.after(rec);
-  if (view === 'gallery') renderGallery(); if (view === 'home') renderHome();
+  if (view === 'gallery') renderGallery();
   if (P.set.autoUp && Drive.clientId()) uploadScan(rec, false);
 };
 
@@ -621,7 +580,7 @@ let pulling = null, pullMsg = '';
 /* Brings drawings scanned on other devices into this gallery. */
 function pullScans() {
   if (!Drive.token()) return Promise.resolve(0);
-  return pulling || (pulling = doPull().finally(() => { pulling = null; if (view === 'gallery') renderGallery(); if (view === 'home') renderHome(); }));
+  return pulling || (pulling = doPull().finally(() => { pulling = null; if (view === 'gallery') renderGallery(); }));
 }
 async function doPull() {
   let n = 0, bad = 0, files = [];
@@ -720,7 +679,7 @@ async function openViewer(id) {
   const r = await DB.get(id); if (!r) return;
   vwRec = r; if (vwUrl) URL.revokeObjectURL(vwUrl); vwUrl = URL.createObjectURL(r.blob);
   $('vw-img').src = vwUrl; $('vw-title').textContent = r.title;
-  $('vw-meta').textContent = `${nice(r.d)}. Week ${r.week}. ${r.w} by ${r.h} pixels.` + (r.driveId ? ' On Google Drive.' : '');
+  $('vw-meta').textContent = `${nice(r.d)}. ${r.w} by ${r.h} pixels.` + (r.driveId ? ' On Google Drive.' : '');
   $('vw-up').hidden = !Drive.clientId() || !!r.driveId;
   $('viewer').hidden = false;
 }
@@ -731,43 +690,12 @@ $('vw-del').onclick = () => ask('Delete this drawing?', vwRec.driveId ? 'It is r
   hideScans([vwRec]); await DB.del(vwRec.id); scanCount = Math.max(0, scanCount - 1); $('vw-close').click(); renderGallery(); toast('Deleted');
 }, 'Delete');
 
-/* ---------- JOURNEY ---------- */
-let jSel = null;
-function renderJourney() {
-  const now = weekNo(); if (!jSel) jSel = now;
-  const G = gradeOf(now);
-  $('j-now').textContent = `Week ${now} of 36`;
-  $('j-nowsub').textContent = `${G.name}: ${G.sub}. Started ${nice(P.start)}.`;
-  $('j-weeks').innerHTML = WEEKS.map((W, i) => {
-    const w = i + 1, g = gradeOf(w), both = P.ms['w' + w + 'm'] && P.ms['w' + w + 'a'];
-    return `<button class="wk ${w < now ? 'past' : ''} ${w === now ? 'now' : ''} ${w === jSel ? 'sel' : ''}" style="background:${g.color}" data-w="${w}" aria-label="Week ${w}: ${esc(W.t)}" title="Week ${w}: ${esc(W.t)}">${both ? '<i class="dot"></i>' : ''}</button>`;
-  }).join('');
-  $('j-weeks').querySelectorAll('.wk').forEach(b => b.onclick = () => { jSel = +b.dataset.w; renderJourney(); });
-  $('j-phases').innerHTML = GRADES.map(g => `<span style="background:${g.color}">${g.name}: ${g.sub}</span>`).join('');
-  const w = jSel, W = WEEKS[w - 1], g = gradeOf(w);
-  const exHtml = (list, kind) => list.map((e, i) => `<div class="ex"><b>${esc(e[0])}${kind === 'arch' ? '<span class="tag arch">Architecture</span>' : ''}</b><p>${esc(e[1])}</p><button class="btn" data-k="${kind}" data-i="${i}">Do this now, ${e[2]} min</button></div>`).join('');
-  const msRow = (k, text) => `<div class="ms"><span>${esc(text)}</span><button class="tick" data-ms="${k}" aria-pressed="${!!P.ms[k]}">${P.ms[k] ? 'Done' : 'Mark done'}</button></div>`;
-  $('j-detail').innerHTML = `<div class="wkhead"><div><p class="mut">${g.name}${w === now ? '. This week' : ''}</p><h2>Week ${w}: ${esc(W.t)}</h2><p>${esc(W.f)}</p></div></div>
-    <div class="wkcols"><div><h3>Drawing exercises</h3>${exHtml(W.ex, 'main')}</div>
-    <div><h3><svg class="ic"><use href="#i-bldg"/></svg>Architecture track</h3>${exHtml(W.ar, 'arch')}
-    <h3 class="mt">Milestones</h3>${msRow('w' + w + 'm', W.ms)}${msRow('w' + w + 'a', W.ma)}</div></div>`;
-  $('j-detail').querySelectorAll('button[data-k]').forEach(b => b.onclick = () => {
-    const e = (b.dataset.k === 'arch' ? W.ar : W.ex)[+b.dataset.i];
-    startSession({kind: b.dataset.k, week: w, title: e[0], how: e[1], min: e[2]});
-  });
-  $('j-detail').querySelectorAll('.tick').forEach(b => b.onclick = () => {
-    const k = b.dataset.ms; if (P.ms[k]) delete P.ms[k]; else P.ms[k] = today();
-    P.mt[k] = Date.now();
-    save(); checkBadges(); renderJourney();
-  });
-}
-
 /* ---------- BADGES ---------- */
 function renderBadges() {
   checkBadges();
-  const got = BADGES.filter(b => P.badges[b.id]).length;
-  $('b-sub').textContent = `${got} of ${BADGES.length} earned.`;
-  $('b-list').innerHTML = BADGES.map(b => `<div class="bd ${P.badges[b.id] ? 'got' : ''}"><i><svg><use href="#i-badge"/></svg></i><div><b>${esc(b.name)}</b><span>${esc(b.d)}${P.badges[b.id] ? '. ' + nice(P.badges[b.id]) : ''}</span></div></div>`).join('');
+  const L = BADGES.filter(b => !b.old || P.badges[b.id]), got = L.filter(b => P.badges[b.id]).length;
+  $('b-sub').textContent = `${got} of ${L.length} earned.`;
+  $('b-list').innerHTML = L.map(b => `<div class="bd ${P.badges[b.id] ? 'got' : ''}"><i><svg><use href="#i-badge"/></svg></i><div><b>${esc(b.name)}</b><span>${esc(b.d)}${P.badges[b.id] ? '. ' + nice(P.badges[b.id]) : ''}</span></div></div>`).join('');
 }
 
 /* ---------- STATS ---------- */
@@ -776,7 +704,7 @@ async function renderStats() {
   const s = stats();
   const k = (v, l) => `<div class="kpi"><b>${v}</b><span>${l}</span></div>`;
   $('t-kpis').innerHTML = k(s.streak, 'Current streak') + k(s.best, 'Best streak') + k(s.sessions, 'Sessions') +
-    k((s.minutes / 60).toFixed(s.minutes < 600 ? 1 : 0), 'Hours drawn') + k(s.gestures, 'Gestures') + k(s.scans, 'Scans') + k(s.arch, 'Architecture sessions') + k(P.freezes, 'Streak freezes left');
+    k((s.minutes / 60).toFixed(s.minutes < 600 ? 1 : 0), 'Hours drawn') + k(s.gestures, 'Gestures') + k(s.scans, 'Scans') + k(s.guided, 'Guided sessions') + k(P.freezes, 'Streak freezes left');
   const start = addDays(mondayOf(new Date()), -19 * 7), t = today();
   let h = '';
   for (let i = 0; i < 140; i++) {
@@ -801,8 +729,6 @@ function renderSettings() {
     $('dr-connect').textContent = ok ? 'Disconnect' : 'Connect Google Drive';
     $('dr-auto').checked = !!P.set.autoUp;
   }
-  $('se-startinfo').textContent = `You're on week ${weekNo()} of 36. Your journey started on ${nice(P.start)}.`;
-  $('se-week').innerHTML = WEEKS.map((W, i) => `<option value="${i + 1}" ${i + 1 === weekNo() ? 'selected' : ''}>Week ${i + 1}: ${esc(W.t)}</option>`).join('');
   $('se-sound').checked = !!P.set.sound;
   seg('se-warm', P.set.warm, v => { P.set.warm = +v; save(true); });
   $('se-exp').value = progCode();
@@ -835,18 +761,13 @@ $('dr-sync').onclick = async () => {
 };
 $('dr-auto').onchange = e => { P.set.autoUp = e.target.checked; save(true); };
 $('se-sound').onchange = e => { P.set.sound = e.target.checked; save(true); if (P.set.sound) beep(); };
-$('se-setweek').onclick = () => {
-  const w = +$('se-week').value;
-  P.start = ymd(addDays(mondayOf(new Date()), -(w - 1) * 7)); P.st = Date.now(); save(); jSel = null;
-  toast(`You're now on week ${w}`); renderSettings();
-};
 $('se-copy').onclick = async () => { try { await navigator.clipboard.writeText($('se-exp').value); toast('Progress code copied'); } catch (e) { $('se-exp').select(); toast('Select the code and copy it'); } };
 $('se-impgo').onclick = () => {
   const v = $('se-imp').value.trim(); let d = null;
   try { d = JSON.parse(decodeURIComponent(escape(atob(v.replace(/^SQ1:/, ''))))); if (!d || typeof d !== 'object' || !d.days) throw 0; } catch (e) { return toast('That code doesn\'t look right'); }
   ask('Load this progress?', 'It replaces the streaks, sessions and badges on this device. If Google Drive is connected, it is then combined with what is saved there.', () => { const old = P.reset; P = norm(d); P.reset = Math.max(P.reset, old); save(); $('se-imp').value = ''; renderSettings(); toast('Progress loaded'); });
 };
-$('se-reset').onclick = () => ask('Reset all progress?', 'This clears streaks, sessions, milestones and badges, here and on your other devices that sync through Google Drive. Copy your progress code first if you might want it back.', () => { const s = P.set; P = fresh(); P.set = s; P.reset = Date.now(); save(); renderSettings(); toast('Progress reset'); }, 'Reset');
+$('se-reset').onclick = () => ask('Reset all progress?', 'This clears streaks, sessions and badges, here and on your other devices that sync through Google Drive. Copy your progress code first if you might want it back.', () => { const s = P.set; P = fresh(); P.set = s; P.reset = Date.now(); save(); renderSettings(); toast('Progress reset'); }, 'Reset');
 $('se-refreset').onclick = () => Refs.resetCounts();
 $('se-wipe').onclick = () => ask('Delete all scans on this device?', 'Copies already on Google Drive stay there.', async () => { hideScans(await DB.all()); await DB.clear(); scanCount = 0; toast('Scans deleted'); }, 'Delete');
 
@@ -919,7 +840,7 @@ async function cloudPull(verbose) {
   if (cloudAgain) { cloudAgain = false; cloudSoon(); }
 }
 // repaints the page you're on without moving it
-function redraw() { ({home: renderHome, journey: renderJourney, badges: renderBadges, stats: renderStats}[view] || (() => {}))(); }
+function redraw() { ({home: renderHome, badges: renderBadges, stats: renderStats}[view] || (() => {}))(); }
 document.addEventListener('visibilitychange', () => { if (!document.hidden) { if (Drive.token()) { cloudPull(false); pullScans(); Refs.sync(); } if (view === 'home') renderHome(); } });
 
 /* ---------- test mode ---------- */
@@ -928,7 +849,7 @@ $('se-test').onclick = $('tb-off').onclick = () => testMode(!TEST.on);
 if (TEST.on) { document.body.classList.add('test'); $('testbar').hidden = false; }
 
 /* ---------- start ---------- */
-document.querySelectorAll('.nav a').forEach(a => a.addEventListener('click', e => { e.preventDefault(); show(a.dataset.v); }));
+document.querySelectorAll('[data-tab]').forEach(a => a.addEventListener('click', e => { e.preventDefault(); show(lastPage[a.dataset.tab] || a.dataset.tab); }));
 applyFreezes();
 const loaded = new Promise(r => document.readyState === 'loading' ? document.addEventListener('DOMContentLoaded', r) : r()); // the pages in later scripts are needed too
 Promise.all([refreshScanCount(), loaded]).then(() => {
