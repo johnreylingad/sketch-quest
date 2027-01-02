@@ -84,6 +84,7 @@ const Models = (() => {
   const grip = () => { const [a, b] = [...down.values()]; return {x: (a[0] + b[0]) / 2, y: (a[1] + b[1]) / 2, d: Math.max(20, Math.hypot(a[0] - b[0], a[1] - b[1]))}; };
   const grab = (id, p, pan) => { from = {id, p, pan, yaw: V.yaw, tilt: V.tilt}; };
   stage.onpointerdown = e => {
+    if (e.isPrimary) { down.clear(); from = pinch = null; } // the first finger down, so forget any whose lift was never reported
     if (e.button || down.size > 1) return;
     down.set(e.pointerId, at(e)); stage.setPointerCapture(e.pointerId);
     if (down.size === 2) { from = null; pinch = grip(); } else grab(e.pointerId, at(e), e.shiftKey);
@@ -104,6 +105,9 @@ const Models = (() => {
     from = pinch = null; if (V && down.size) grab(...[...down][0]); // the finger that stays goes back to turning
   };
   stage.addEventListener('wheel', e => { e.preventDefault(); if (V) zoomTo(Z.zoom * Math.exp(-Math.max(-60, Math.min(60, e.deltaY * (e.deltaMode ? 20 : 1))) * (e.ctrlKey ? .01 : .003)), ...at(e)); }, {passive: false});
+  /* iPhones also zoom the whole page with a pinch, unless it's stopped here. */
+  ['gesturestart', 'gesturechange'].forEach(t => $('mdview').addEventListener(t, e => e.preventDefault(), {passive: false}));
+  stage.addEventListener('touchmove', e => { if (e.cancelable) e.preventDefault(); }, {passive: false});
   const STEP = 1.25;
   $('mv-in').onclick = () => zoomTo(Z.zoom * STEP); $('mv-out').onclick = () => zoomTo(Z.zoom / STEP);
   $('mv-hor').onclick = () => { P.set.mhor = !P.set.mhor; save(true); if (P.set.mhor ? Z.zoom === 1 && !Z.dx && !Z.dy : Z.auto) frame(); paint(); };

@@ -501,7 +501,7 @@ body:has(.mdview:not([hidden])){overflow:hidden}
 .mvoff{color:#1d5fd0}
 .bymouse{display:none}
 @media(hover:hover) and (pointer:fine){.byfinger{display:none}.bymouse{display:inline}}
-.mvbar{display:flex;align-items:center;justify-content:center;gap:16px;padding:10px 16px max(10px,env(safe-area-inset-bottom));border-top:1px solid var(--p2)}
+.mvbar{display:flex;align-items:center;justify-content:center;gap:16px;padding:10px 16px calc(10px + env(safe-area-inset-bottom));border-top:1px solid var(--p2)}
 .mvbar [aria-pressed=true]{background:var(--ink);border-color:var(--ink);color:#fff}
 .mvzoom{display:flex;align-items:center;gap:4px}
 .mvzoom .btn{width:44px;padding:0;font-size:20px}
